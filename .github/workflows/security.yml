@@ -1,0 +1,40 @@
+name: Security
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  secret-scan:
+    name: secret-scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Ensure no env files are tracked
+        run: |
+          tracked_env=$(git ls-files | grep -E '(^|/)(\.env(\..+)?|\.dev\.vars(\..+)?)$' | grep -vE '(^|/)\.env\.example$' || true)
+          if [ -n "$tracked_env" ]; then
+            echo "::error::Forbidden environment files tracked in git:"
+            echo "$tracked_env"
+            exit 1
+          fi
+
+      - name: Scan repository history with gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

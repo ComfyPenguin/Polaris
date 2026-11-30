@@ -1,0 +1,33 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: "es-ES"
+early_access: false
+
+reviews:
+  profile: "chill"
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: false
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - "main"
+  path_filters:
+    - "!**/pnpm-lock.yaml"
+    - "!**/package-lock.json"
+    - "!**/dist/**"
+    - "!**/.next/**"
+    - "!**/coverage/**"
+    - "!**/playwright-report/**"
+  path_instructions:
+    - path: ".github/workflows/**"
+      instructions: |
+        Verifica permisos mínimos (permissions), versiones fijadas de acciones y que nunca se impriman secretos en logs.
+    - path: "src/**"
+      instructions: |
+        Este es un repositorio público. Prioriza seguridad (protección de rutas y endpoints de /admin para acceso único, cero secretos hardcodeados, validación de entradas y subidas a R2), corrección lógica y tipado TypeScript estricto.
+
+chat:
+  auto_reply: true

@@ -1,0 +1,133 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: ci
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate YAML configurations
+        run: |
+          ruby -ryaml -e '
+            files = [".coderabbit.yaml", *Dir.glob(".github/**/*.{yml,yaml}")]
+            files.each do |f|
+              YAML.load_file(f)
+              puts "YAML OK: #{f}"
+            end
+          '
+
+      - name: Detect package manager
+        if: hashFiles('package.json') != ''
+        id: pkg
+        run: |
+          if [ -f "pnpm-lock.yaml" ]; then
+            echo "manager=pnpm" >> "$GITHUB_OUTPUT"
+          else
+            echo "manager=npm" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Enable pnpm via Corepack
+        if: hashFiles('package.json') != '' && steps.pkg.outputs.manager == 'pnpm'
+        run: corepack enable
+
+      - name: Setup Node.js
+        if: hashFiles('package.json') != ''
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: ${{ steps.pkg.outputs.manager }}
+
+      - name: Install dependencies
+        if: hashFiles('package.json') != ''
+        run: |
+          if [ "${{ steps.pkg.outputs.manager }}" = "pnpm" ]; then
+            pnpm install --frozen-lockfile
+          elif [ -f "package-lock.json" ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Run lint, typecheck, unit tests, and build
+        if: hashFiles('package.json') != ''
+        run: |
+          RUN_CMD=$([ "${{ steps.pkg.outputs.manager }}" = "pnpm" ] && echo "pnpm run" || echo "npm run")
+          for script in lint typecheck test build; do
+            if node -e "const pkg = require('./package.json'); process.exit(pkg.scripts && pkg.scripts['$script'] ? 0 : 1)"; then
+              echo "::group::Running $script"
+              $RUN_CMD "$script"
+              echo "::endgroup::"
+            else
+              echo "Skipping '$script' (script not defined in package.json)"
+            fi
+          done
+
+      - name: App checks pending scaffolding
+        if: hashFiles('package.json') == ''
+        run: |
+          echo "Repository checks passed. App checks (lint, typecheck, Vitest, build) will activate automatically when package.json is added."
+
+  e2e:
+    name: e2e
+    if: github.event_name == 'pull_request' && hashFiles('playwright.config.*') != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Detect package manager
+        id: pkg
+        run: |
+          if [ -f "pnpm-lock.yaml" ]; then
+            echo "manager=pnpm" >> "$GITHUB_OUTPUT"
+          else
+            echo "manager=npm" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Enable pnpm via Corepack
+        if: steps.pkg.outputs.manager == 'pnpm'
+        run: corepack enable
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: ${{ steps.pkg.outputs.manager }}
+
+      - name: Install dependencies
+        run: |
+          if [ "${{ steps.pkg.outputs.manager }}" = "pnpm" ]; then
+            pnpm install --frozen-lockfile
+          elif [ -f "package-lock.json" ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Playwright E2E tests
+        run: |
+          if [ "${{ steps.pkg.outputs.manager }}" = "pnpm" ]; then
+            pnpm run test:e2e
+          else
+            npm run test:e2e
+          fi
