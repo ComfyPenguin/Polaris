@@ -50,11 +50,12 @@ El repositorio es **público** en GitHub y todos los recursos mantienen separaci
 | Recurso | Desarrollo / Local / Preview | Producción (`main`) |
 | :--- | :--- | :--- |
 | **Aplicación** | `http://localhost:3000` / `*.workers.dev` | `https://polaris.andypr.dev` |
-| **CDN R2** | `https://cdn-dev.polaris.andypr.dev` (o dominio `r2.dev` de dev) | `https://cdn.polaris.andypr.dev` |
+| **CDN R2** | `https://cdn-dev.polaris.andypr.dev` (con la misma regla WAF/Worker que bloquea `/private/`) | `https://cdn.polaris.andypr.dev` |
 | **Bucket R2** | `polaris-dev` | `polaris-prod` |
 | **Base de datos D1** | `polaris-dev` (local/remota dev) | `polaris-prod` |
 
 - **Regla estricta**: ningún test automatizado ni prueba en local debe apuntar jamás al bucket `polaris-prod` ni a la base D1 `polaris-prod`.
+- **Exposición de `*.r2.dev` deshabilitada**: los subdominios públicos automáticos `*.r2.dev` deben permanecer **deshabilitados** tanto en `polaris-dev` como en `polaris-prod` para no eludir la regla WAF/Worker del dominio personalizado ni exponer objetos bajo `private/staging/`.
 - Los bindings de D1, R2 y Workflows se gestionan en `wrangler.jsonc` separados por entorno (`dev` y `production`), y las credenciales sensibles viven únicamente en `.dev.vars` (ignorado en Git) y en Cloudflare Secrets.
 
 ---
@@ -82,7 +83,7 @@ Cloudflare Workers se ejecuta en aislados V8 sin binarios nativos como `sharp`, 
 
 1. **Procesamiento previo en el navegador (WebWorker dedicado)**:
    - El propietario selecciona la **imagen final ya editada** (JPG/PNG/WebP/TIFF ligero) y, de forma opcional, un **archivo FITS/XISF local solo para leer metadatos**.
-   - **Los archivos FITS/XISF nunca se suben a R2**: el WebWorker lee únicamente los primeros KB de cabeceras en el navegador (`OBJECT`, `DATE-OBS`, `TELESCOP`, `INSTRUME`, `EXPTIME`, `GAIN`, `CCD-TEMP`, `FILTER`, `FOCALLEN`), autocompleta los campos técnicos y descarta el archivo en local.
+   - **Los archivos FITS/XISF nunca se suben a R2**: el WebWorker lee bloques sucesivos de la cabecera FITS (de 2880 bytes) hasta encontrar el marcador `END` —o la cabecera XML en archivos XISF—, sin cargar en memoria los datos de imagen (`OBJECT`, `DATE-OBS`, `TELESCOP`, `INSTRUME`, `EXPTIME`, `GAIN`, `CCD-TEMP`, `FILTER`, `FOCALLEN`), autocompleta los campos técnicos y descarta el archivo en local.
    - A partir de la imagen final editada, el WebWorker genera tres derivados ligeros:
      - `thumb.webp` (cuadrícula/tarjetas, baja latencia).
      - `web.webp` (visor de alta calidad optimizado para navegador).
@@ -90,10 +91,10 @@ Cloudflare Workers se ejecuta en aislados V8 sin binarios nativos como `sharp`, 
 2. **Subida directa a R2 y separación estricto privado/público**:
    - El panel `/admin` solicita Presigned URLs acotadas por tipo MIME, tamaño máximo y prefijo **`private/staging/<photoId>/...`**.
    - El navegador sube directamente a ese prefijo privado la imagen editada (`full.<ext>`) y las variantes (`thumb.webp`, `web.webp`, `solve.jpg`).
-   - **Control de visibilidad en el CDN (`cdn.polaris.andypr.dev`)**: el dominio público solo sirve objetos bajo el prefijo **`public/photos/`** (bloqueando `/private/` mediante regla WAF/Worker en Cloudflare). Ninguna captura en estado `processing`, `draft` o `failed` es legible desde el CDN público.
-   - **Ciclo de publicación y retirada**:
-     - Al **publicar** desde `/admin`, el backend copia/promociona `thumb.webp`, `web.webp` y `full.<ext>` a `public/photos/<photoId>/...`.
-     - Al **despublicar** o **eliminar**, el backend borra inmediatamente todos los objetos de `public/photos/<photoId>/...` para impedir lecturas residuales tras su retirada.
+   - **Control de visibilidad en el CDN (`cdn.polaris.andypr.dev` / `cdn-dev.polaris.andypr.dev`)**: el dominio personalizado solo sirve objetos bajo el prefijo **`public/photos/`** (bloqueando `/private/` mediante regla WAF/Worker en Cloudflare, y con `*.r2.dev` deshabilitado). Ninguna captura en estado `processing`, `draft` o `failed` es legible desde el CDN público.
+   - **Ciclo de publicación y retirada (orden transaccional/idempotente)**:
+     - Al **publicar** desde `/admin`, el backend copia/promociona primero `thumb.webp`, `web.webp` y `full.<ext>` a `public/photos/<photoId>/...` y después actualiza el estado a `published` en D1.
+     - Al **despublicar** o **eliminar**, el backend actualiza/elimina el registro en D1, borra inmediatamente los objetos bajo `public/photos/<photoId>/...` en R2 **y purga sus URLs públicas de la caché del CDN de Cloudflare** (mediante la API de Purge Cache) para impedir lecturas residuales desde caché tras su retirada.
 3. **Convención de claves en R2**:
    ```text
    # Privado (inaccesible desde cdn.polaris.andypr.dev; solo /admin y Cloudflare Workflows)
