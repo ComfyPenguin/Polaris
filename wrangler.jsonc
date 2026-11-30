@@ -1,0 +1,44 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "polaris-dev",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-01-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": {
+    "binding": "ASSETS",
+    "directory": ".open-next/assets",
+  },
+  "observability": {
+    "enabled": true,
+  },
+  "vars": {
+    "PUBLIC_SITE_URL": "http://localhost:3000",
+    "R2_PUBLIC_BASE_URL": "https://cdn-dev.polaris.andypr.dev",
+    "R2_BUCKET_NAME": "polaris-dev",
+  },
+  // Bindings de D1 (COM-11), R2 (COM-8) y Workflows (COM-14) se añadiran por entorno en sus tickets.
+  "env": {
+    "dev": {
+      "name": "polaris-dev",
+      "vars": {
+        "PUBLIC_SITE_URL": "http://localhost:3000",
+        "R2_PUBLIC_BASE_URL": "https://cdn-dev.polaris.andypr.dev",
+        "R2_BUCKET_NAME": "polaris-dev",
+      },
+    },
+    "production": {
+      "name": "polaris",
+      "routes": [
+        {
+          "pattern": "polaris.andypr.dev",
+          "custom_domain": true,
+        },
+      ],
+      "vars": {
+        "PUBLIC_SITE_URL": "https://polaris.andypr.dev",
+        "R2_PUBLIC_BASE_URL": "https://cdn.polaris.andypr.dev",
+        "R2_BUCKET_NAME": "polaris-prod",
+      },
+    },
+  },
+}

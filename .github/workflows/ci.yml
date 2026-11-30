@@ -43,9 +43,9 @@ jobs:
             echo "manager=npm" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Enable pnpm via Corepack
+      - name: Setup pnpm
         if: hashFiles('package.json') != '' && steps.pkg.outputs.manager == 'pnpm'
-        run: corepack enable
+        uses: pnpm/action-setup@v4
 
       - name: Setup Node.js
         if: hashFiles('package.json') != ''
@@ -65,11 +65,11 @@ jobs:
             npm install
           fi
 
-      - name: Run lint, typecheck, unit tests, and build
+      - name: Run lint, format check, typecheck, unit tests, and build
         if: hashFiles('package.json') != ''
         run: |
           RUN_CMD=$([ "${{ steps.pkg.outputs.manager }}" = "pnpm" ] && echo "pnpm run" || echo "npm run")
-          for script in lint typecheck test build; do
+          for script in lint format:check typecheck test; do
             if node -e "const pkg = require('./package.json'); process.exit(pkg.scripts && pkg.scripts['$script'] ? 0 : 1)"; then
               echo "::group::Running $script"
               $RUN_CMD "$script"
@@ -78,6 +78,16 @@ jobs:
               echo "Skipping '$script' (script not defined in package.json)"
             fi
           done
+
+          if node -e "const pkg = require('./package.json'); process.exit(pkg.scripts && pkg.scripts['build:cf'] ? 0 : 1)"; then
+            echo "::group::Running build:cf"
+            $RUN_CMD "build:cf"
+            echo "::endgroup::"
+          elif node -e "const pkg = require('./package.json'); process.exit(pkg.scripts && pkg.scripts['build'] ? 0 : 1)"; then
+            echo "::group::Running build"
+            $RUN_CMD "build"
+            echo "::endgroup::"
+          fi
 
       - name: App checks pending scaffolding
         if: hashFiles('package.json') == ''
@@ -111,9 +121,9 @@ jobs:
             echo "manager=npm" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Enable pnpm via Corepack
+      - name: Setup pnpm
         if: steps.pw.outputs.enabled == 'true' && steps.pkg.outputs.manager == 'pnpm'
-        run: corepack enable
+        uses: pnpm/action-setup@v4
 
       - name: Setup Node.js
         if: steps.pw.outputs.enabled == 'true'

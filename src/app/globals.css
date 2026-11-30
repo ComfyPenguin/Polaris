@@ -1,0 +1,46 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+:root {
+  --background: #060913;
+  --foreground: #f1f5f9;
+  --card: #0c1222;
+  --card-foreground: #f1f5f9;
+  --primary: #7dd3fc;
+  --primary-foreground: #060913;
+  --secondary: #151e34;
+  --secondary-foreground: #e2e8f0;
+  --muted: #11192d;
+  --muted-foreground: #94a3b8;
+  --accent: #1b2744;
+  --accent-foreground: #f8fafc;
+  --border: rgba(148, 163, 184, 0.2);
+  --ring: rgba(125, 211, 252, 0.45);
+  --radius: 0.75rem;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-border: var(--border);
+  --color-ring: var(--ring);
+  --font-sans: var(--font-space-grotesk), system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace;
+}
+
+body {
+  background-color: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
