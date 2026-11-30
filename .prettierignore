@@ -1,0 +1,10 @@
+.next
+.open-next
+.wrangler
+node_modules
+coverage
+pnpm-lock.yaml
+cloudflare-env.d.ts
+next-env.d.ts
+*.tsbuildinfo
+*.md

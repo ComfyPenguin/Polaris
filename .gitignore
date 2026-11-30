@@ -4,6 +4,9 @@ node_modules/
 
 # Frameworks & build outputs
 .next/
+.open-next/
+next-env.d.ts
+*.tsbuildinfo
 .astro/
 dist/
 out/
