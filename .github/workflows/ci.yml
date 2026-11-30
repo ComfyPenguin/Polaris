@@ -86,13 +86,23 @@ jobs:
 
   e2e:
     name: e2e
-    if: github.event_name == 'pull_request' && hashFiles('playwright.config.*') != ''
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Check for Playwright config
+        id: pw
+        run: |
+          if ls playwright.config.* >/dev/null 2>&1; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Detect package manager
+        if: steps.pw.outputs.enabled == 'true'
         id: pkg
         run: |
           if [ -f "pnpm-lock.yaml" ]; then
@@ -102,16 +112,18 @@ jobs:
           fi
 
       - name: Enable pnpm via Corepack
-        if: steps.pkg.outputs.manager == 'pnpm'
+        if: steps.pw.outputs.enabled == 'true' && steps.pkg.outputs.manager == 'pnpm'
         run: corepack enable
 
       - name: Setup Node.js
+        if: steps.pw.outputs.enabled == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: ${{ steps.pkg.outputs.manager }}
 
       - name: Install dependencies
+        if: steps.pw.outputs.enabled == 'true'
         run: |
           if [ "${{ steps.pkg.outputs.manager }}" = "pnpm" ]; then
             pnpm install --frozen-lockfile
@@ -122,12 +134,18 @@ jobs:
           fi
 
       - name: Install Playwright browsers
+        if: steps.pw.outputs.enabled == 'true'
         run: npx playwright install --with-deps chromium
 
       - name: Run Playwright E2E tests
+        if: steps.pw.outputs.enabled == 'true'
         run: |
           if [ "${{ steps.pkg.outputs.manager }}" = "pnpm" ]; then
             pnpm run test:e2e
           else
             npm run test:e2e
           fi
+
+      - name: E2E pending Playwright setup
+        if: steps.pw.outputs.enabled == 'false'
+        run: echo "Playwright config not present yet; skipping E2E tests."
