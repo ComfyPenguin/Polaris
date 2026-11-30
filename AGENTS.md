@@ -19,6 +19,7 @@ Consulta el detalle completo en [`docs/architecture.md`](docs/architecture.md):
 - **Gestor de paquetes y calidad**: `pnpm`, ESLint (`eslint-config-next`), Prettier, Vitest y Playwright.
 - **Plataforma Cloudflare**: Cloudflare Workers, Cloudflare D1 (Drizzle ORM + OpenNGC), Cloudflare R2 (`polaris-dev` / `polaris-prod`), Cloudflare Workflows y Cloudflare Access (Zero Trust JWT).
 - **Procesamiento en cliente**: WebWorker en navegador que genera `thumb` y `web` en WebP y `solve.jpg` en JPEG, lee cabeceras EXIF/FITS/XISF únicamente en local (sin subir archivos FITS/XISF a R2) y sube directo a R2 solo la imagen editada y sus variantes.
+- **Documentación versionada de Next.js 16**: antes de usar APIs o convenciones de Next.js, consulta las guías actualizadas incluidas en `node_modules/next/dist/docs/`.
 
 ---
 
@@ -102,13 +103,3 @@ La rama `main` está protegida: **no se permite push directo a `main`**. Todo ca
   - Parsers de coordenadas RA/Dec y respuestas de Astrometry.net / catálogos.
   - Autorización de acceso único en `/admin` y validación de payloads/presigned URLs de R2 (con mocks).
   - Flujos críticos de UI en Playwright.
-
-<!-- BEGIN:nextjs-agent-rules -->
-
-## This is NOT the Next.js you know
-
-This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
-
-This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
-
-<!-- END:nextjs-agent-rules -->
