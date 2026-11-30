@@ -6,11 +6,19 @@ Este documento define las convenciones, reglas de seguridad y el flujo de trabaj
 
 ## 1. Visión del proyecto
 
-**Polaris** es una aplicación web full-stack de astrofotografía en un **único repositorio** compuesta por:
-- **Portfolio público**: galería de astrofotografías con visor de detalle, metadatos técnicos y anotaciones celestes.
-- **Panel privado (`/admin`)**: acceso único exclusivo para el propietario (`@ComfyPenguin`) para subir, editar y publicar capturas.
-- **Almacenamiento y CDN en Cloudflare R2**: subida directa con URLs firmadas y variantes optimizadas.
-- **Pipeline de Plate Solving**: resolución astrométrica automática (coordenadas RA/Dec, FOV, catálogo de objetos detectados) y enriquecimiento con catálogos astronómicos.
+**Polaris** (`https://polaris.andypr.dev`) es una aplicación web full-stack de astrofotografía en un **único repositorio** compuesta por:
+- **Experiencia pública en español**: web inmersiva y animada con estética de observatorio cinematográfico, galería filtrable y visor de detalle con telemetría HUD y anotaciones celestes.
+- **Panel privado (`/admin`)**: acceso único exclusivo para el propietario (`@ComfyPenguin`) mediante Cloudflare Access para subir, editar y publicar capturas.
+- **Almacenamiento y CDN en Cloudflare R2**: subida directa con URLs firmadas, variantes WebP generadas en navegador y CDN en `cdn.polaris.andypr.dev`.
+- **Pipeline de Plate Solving**: resolución astrométrica automática mediante Cloudflare Workflows (coordenadas RA/Dec, FOV, catálogo de objetos detectados) y enriquecimiento con OpenNGC + SIMBAD.
+
+### Stack técnico definido
+
+Consulta el detalle completo en [`docs/architecture.md`](docs/architecture.md):
+- **Framework y UI**: Next.js (App Router + TypeScript estricto) sobre `@opennextjs/cloudflare`, Tailwind CSS, `shadcn/ui`, Motion (`motion/react`) y WebGL/Canvas.
+- **Gestor de paquetes y calidad**: `pnpm`, ESLint (`eslint-config-next`), Prettier, Vitest y Playwright.
+- **Plataforma Cloudflare**: Cloudflare Workers, Cloudflare D1 (Drizzle ORM + OpenNGC), Cloudflare R2 (`polaris-dev` / `polaris-prod`), Cloudflare Workflows y Cloudflare Access (Zero Trust JWT).
+- **Procesamiento en cliente**: WebWorker en navegador que genera `thumb` y `web` en WebP y `solve.jpg` en JPEG, lee cabeceras EXIF/FITS/XISF únicamente en local (sin subir archivos FITS/XISF a R2) y sube directo a R2 solo la imagen editada y sus variantes.
 
 ---
 
