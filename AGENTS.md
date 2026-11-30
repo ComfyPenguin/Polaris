@@ -18,7 +18,7 @@ Consulta el detalle completo en [`docs/architecture.md`](docs/architecture.md):
 - **Framework y UI**: Next.js (App Router + TypeScript estricto) sobre `@opennextjs/cloudflare`, Tailwind CSS, `shadcn/ui`, Motion (`motion/react`) y WebGL/Canvas.
 - **Gestor de paquetes y calidad**: `pnpm`, ESLint (`eslint-config-next`), Prettier, Vitest y Playwright.
 - **Plataforma Cloudflare**: Cloudflare Workers, Cloudflare D1 (Drizzle ORM + OpenNGC), Cloudflare R2 (`polaris-dev` / `polaris-prod`), Cloudflare Workflows y Cloudflare Access (Zero Trust JWT).
-- **Procesamiento en cliente**: WebWorker en navegador para variantes WebP (`thumb`, `web`, `solve`) y lectura de cabeceras EXIF/FITS/XISF antes de subir directo a R2.
+- **Procesamiento en cliente**: WebWorker en navegador que genera `thumb` y `web` en WebP y `solve.jpg` en JPEG, lee cabeceras EXIF/FITS/XISF únicamente en local (sin subir archivos FITS/XISF a R2) y sube directo a R2 solo la imagen editada y sus variantes.
 
 ---
 
