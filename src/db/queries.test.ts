@@ -61,6 +61,27 @@ describe("D1 Drizzle schema, OpenNGC seeding, and queries", () => {
     expect((await findCatalogObjectByDesignation(db, "b33"))?.commonName).toBe("Horsehead Nebula");
     expect((await findCatalogObjectByDesignation(db, "M 045"))?.commonName).toBe("Pleiades");
     expect(await findCatalogObjectByDesignation(db, "NGC99999")).toBeNull();
+
+    // Ensure primary designation wins over a row that only carries a cross-reference
+    await db.insert(catalogObjects).values([
+      {
+        id: "NGC0999",
+        designation: "NGC0999",
+        ngc: "NGC888",
+        objectType: "G",
+        searchText: "ngc0999 ngc888",
+        source: "openngc",
+      },
+      {
+        id: "NGC0888",
+        designation: "NGC0888",
+        ngc: "NGC888",
+        objectType: "G",
+        searchText: "ngc0888",
+        source: "openngc",
+      },
+    ]);
+    expect((await findCatalogObjectByDesignation(db, "NGC 888"))?.designation).toBe("NGC0888");
   });
 
   it("searches catalog objects safely with filters and escapes LIKE wildcards", async () => {
@@ -72,6 +93,9 @@ describe("D1 Drizzle schema, OpenNGC seeding, and queries", () => {
     });
     expect(orionNebulae.map((item) => item.designation)).toContain("NGC1976");
 
+    const barnardZeroPadded = await searchCatalogObjects(db, { query: "B 00033" });
+    expect(barnardZeroPadded[0]?.designation).toBe("B033");
+
     const barnard = await searchCatalogObjects(db, { query: "Barnard's" });
     expect(barnard.map((item) => item.designation)).toEqual(["NGC6822"]);
 
@@ -82,7 +106,7 @@ describe("D1 Drizzle schema, OpenNGC seeding, and queries", () => {
     expect(wildcardAttempt).toEqual([]);
   });
 
-  it("exposes strictly published photos and cascades deletes cleanly", async () => {
+  it("exposes strictly published photos ordered chronologically and cascades deletes cleanly", async () => {
     const { db } = setupSeededTestDb();
 
     await db.insert(equipmentProfiles).values({
@@ -99,10 +123,18 @@ describe("D1 Drizzle schema, OpenNGC seeding, and queries", () => {
         slug: "galaxia-andromeda-m31",
         title: "Galaxia de Andrómeda (M31)",
         status: "published",
-        publishedAt: "2026-11-20T22:00:00.000Z",
+        publishedAt: "2026-11-20T22:00:00Z",
         equipmentProfileId: "rig-1",
         raDeg: 10.68,
         decDeg: 41.27,
+      },
+      {
+        id: "photo-pub-earlier-instant",
+        slug: "nebulosa-corazon-offset",
+        title: "Nebulosa del Corazón",
+        status: "published",
+        // 23:00+02:00 equals 21:00 UTC, so it must sort AFTER 22:00Z despite lexical comparison
+        publishedAt: "2026-11-20T23:00:00+02:00",
       },
       {
         id: "photo-draft",
@@ -154,8 +186,10 @@ describe("D1 Drizzle schema, OpenNGC seeding, and queries", () => {
     });
 
     const published = await listPublishedPhotos(db);
-    expect(published).toHaveLength(1);
-    expect(published[0]?.slug).toBe("galaxia-andromeda-m31");
+    expect(published.map((p) => p.slug)).toEqual([
+      "galaxia-andromeda-m31",
+      "nebulosa-corazon-offset",
+    ]);
     expect(published[0]?.variants.map((v) => v.kind)).toEqual(["web"]);
 
     const detail = await getPublishedPhotoBySlug(db, "galaxia-andromeda-m31");

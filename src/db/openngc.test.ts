@@ -76,6 +76,18 @@ describe("OpenNGC CSV parsing and SQL generation", () => {
     expect(records[2]?.commonName).toBeNull();
   });
 
+  it("prioritizes primary designation over cross-reference columns while keeping cross-refs searchable", () => {
+    const sample = [
+      "Name;Type;RA;Dec;Const;MajAx;MinAx;PosAng;B-Mag;V-Mag;Hubble;M;NGC;IC;Identifiers;Common names",
+      "NGC0123;G;00:27:00.00;-01:36:00.0;Cet;;;;;;;;0456;;;Companion",
+    ].join("\n");
+
+    const [record] = parseOpenNgcCsv(sample);
+    expect(record?.ngc).toBe("NGC123");
+    expect(record?.aliases).toContain("NGC456");
+    expect(record?.searchText).toContain("ngc456");
+  });
+
   it("builds idempotent batched upsert SQL without transaction wrappers and escapes single quotes", () => {
     const sample = [
       "Name;Type;RA;Dec;Const;MajAx;MinAx;PosAng;B-Mag;V-Mag;Hubble;M;NGC;IC;Identifiers;Common names",

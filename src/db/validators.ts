@@ -26,6 +26,10 @@ export const r2KeySchema = z
 export const raDegSchema = z.number().finite().min(0).lt(360);
 export const decDegSchema = z.number().finite().min(-90).max(90);
 
+export const isoUtcTimestampSchema = z.iso
+  .datetime({ offset: true })
+  .transform((value) => new Date(value).toISOString());
+
 export const equipmentProfileInputSchema = z.object({
   id: z.string().trim().min(1).max(64),
   name: z.string().trim().min(1).max(160),
@@ -45,8 +49,8 @@ export const createPhotoInputSchema = z.object({
   title: z.string().trim().min(1).max(200),
   description: z.string().trim().max(5000).nullable().optional(),
   status: z.enum(PHOTO_STATUSES).default("processing"),
-  capturedAt: z.string().trim().max(64).nullable().optional(),
-  publishedAt: z.string().trim().max(64).nullable().optional(),
+  capturedAt: isoUtcTimestampSchema.nullable().optional(),
+  publishedAt: isoUtcTimestampSchema.nullable().optional(),
   exposureTotalSeconds: z.number().finite().nonnegative().nullable().optional(),
   subframeCount: z.number().int().nonnegative().nullable().optional(),
   subframeSeconds: z.number().finite().nonnegative().nullable().optional(),

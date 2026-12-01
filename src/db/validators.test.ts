@@ -37,16 +37,31 @@ describe("database input validators", () => {
   });
 
   it("accepts valid photo and variant payloads and rejects invalid status or mime", () => {
+    const parsedPhoto = createPhotoInputSchema.safeParse({
+      id: "photo-1",
+      slug: "nebulosa-orion-m42",
+      title: "Nebulosa de Orión (M42)",
+      status: "draft",
+      capturedAt: "2026-11-20T21:15:00+01:00",
+      publishedAt: "2026-11-20T23:00:00+02:00",
+      raDeg: 83.82,
+      decDeg: -5.39,
+    });
+
+    expect(parsedPhoto.success).toBe(true);
+    if (parsedPhoto.success) {
+      expect(parsedPhoto.data.capturedAt).toBe("2026-11-20T20:15:00.000Z");
+      expect(parsedPhoto.data.publishedAt).toBe("2026-11-20T21:00:00.000Z");
+    }
+
     expect(
       createPhotoInputSchema.safeParse({
-        id: "photo-1",
-        slug: "nebulosa-orion-m42",
-        title: "Nebulosa de Orión (M42)",
-        status: "draft",
-        raDeg: 83.82,
-        decDeg: -5.39,
+        id: "photo-bad-date",
+        slug: "fecha-invalida",
+        title: "Fecha inválida",
+        publishedAt: "not-a-timestamp",
       }).success,
-    ).toBe(true);
+    ).toBe(false);
 
     expect(
       photoVariantInputSchema.safeParse({

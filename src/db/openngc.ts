@@ -219,14 +219,17 @@ export function parseOpenNgcCsv(csvText: string): OpenNgcRecord[] {
     if (!designation || !objectType) continue;
 
     const normalizedFromName = normalizeCatalogDesignation(designation);
+    const ownMessier = /^M\d/.test(normalizedFromName) ? normalizedFromName : null;
+    const ownNgc = /^NGC\d/.test(normalizedFromName) ? normalizedFromName : null;
+    const ownIc = /^IC\d/.test(normalizedFromName) ? normalizedFromName : null;
+
     const messierFromCol = formatPrefixedNumber("M", getField(fields, "M"));
-    const messier = messierFromCol ?? (/^M\d/.test(normalizedFromName) ? normalizedFromName : null);
-
     const ngcFromCol = formatPrefixedNumber("NGC", getField(fields, "NGC"));
-    const ngc = ngcFromCol ?? (/^NGC\d/.test(normalizedFromName) ? normalizedFromName : null);
-
     const icFromCol = formatPrefixedNumber("IC", getField(fields, "IC"));
-    const ic = icFromCol ?? (/^IC\d/.test(normalizedFromName) ? normalizedFromName : null);
+
+    const messier = ownMessier ?? messierFromCol;
+    const ngc = ownNgc ?? ngcFromCol;
+    const ic = ownIc ?? icFromCol;
 
     const commonNamesList = getField(fields, "Common names")
       .split(",")
@@ -234,12 +237,18 @@ export function parseOpenNgcCsv(csvText: string): OpenNgcRecord[] {
       .filter(Boolean);
     const commonName = commonNamesList[0] ?? null;
 
+    const crossRefs = [
+      messierFromCol && messierFromCol !== messier ? messierFromCol : null,
+      ngcFromCol && ngcFromCol !== ngc ? ngcFromCol : null,
+      icFromCol && icFromCol !== ic ? icFromCol : null,
+    ].filter((value): value is string => value !== null);
+
     const extraNames = commonNamesList.slice(1);
     const identifierList = getField(fields, "Identifiers")
       .split(",")
       .map((item) => item.trim())
       .filter(Boolean);
-    const combinedAliases = [...extraNames, ...identifierList];
+    const combinedAliases = Array.from(new Set([...extraNames, ...crossRefs, ...identifierList]));
     const aliases = combinedAliases.length > 0 ? combinedAliases.join(", ") : null;
 
     const vMag = parseOptionalFloat(getField(fields, "V-Mag"));
@@ -255,6 +264,9 @@ export function parseOpenNgcCsv(csvText: string): OpenNgcRecord[] {
       messier,
       ngc,
       ic,
+      messierFromCol,
+      ngcFromCol,
+      icFromCol,
       commonName,
       aliases,
       constellation,

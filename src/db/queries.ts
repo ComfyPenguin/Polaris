@@ -7,6 +7,16 @@ function escapeLikePattern(raw: string): string {
   return raw.replace(/[\\%_]/g, (match) => `\\${match}`);
 }
 
+function padCatalogDesignation(normalized: string): string {
+  return normalized.replace(
+    /^(B|C|M|NGC|IC)(\d+)([A-Z]?)$/,
+    (_, prefix: string, numDigits: string, suffix: string) => {
+      const padLen = prefix === "NGC" || prefix === "IC" ? 4 : 3;
+      return `${prefix}${numDigits.padStart(padLen, "0")}${suffix}`;
+    },
+  );
+}
+
 /**
  * Looks up a catalog entry by normalized designation (`M31`, `NGC 224`, `NGC0224`, `IC 434`, `B33`).
  */
@@ -19,14 +29,7 @@ export async function findCatalogObjectByDesignation(
 
   const upperRaw = trimmed.toUpperCase().replace(/\s+/g, "");
   const normalized = normalizeCatalogDesignation(trimmed);
-
-  const paddedFromNormalized = normalized.replace(
-    /^(B|C|M|NGC|IC)(\d+[A-Z]?)$/,
-    (_, prefix: string, num: string) => {
-      const padLen = prefix === "NGC" || prefix === "IC" ? 4 : 3;
-      return `${prefix}${num.padStart(padLen, "0")}`;
-    },
-  );
+  const paddedFromNormalized = padCatalogDesignation(normalized);
 
   const [match] = await db
     .select()
@@ -40,6 +43,12 @@ export async function findCatalogObjectByDesignation(
         eq(catalogObjects.ngc, normalized),
         eq(catalogObjects.ic, normalized),
       ),
+    )
+    .orderBy(
+      asc(
+        sql<number>`CASE WHEN ${catalogObjects.designation} = ${upperRaw} OR ${catalogObjects.designation} = ${normalized} OR ${catalogObjects.designation} = ${paddedFromNormalized} THEN 0 ELSE 1 END`,
+      ),
+      asc(catalogObjects.designation),
     )
     .limit(1);
 
@@ -63,6 +72,7 @@ export async function searchCatalogObjects(
   const conditions: SQL[] = [];
   const rawQuery = options.query?.trim() ?? "";
   const normalized = rawQuery ? normalizeCatalogDesignation(rawQuery) : "";
+  const padded = normalized ? padCatalogDesignation(normalized) : "";
 
   if (rawQuery) {
     const escaped = escapeLikePattern(rawQuery.toLowerCase());
@@ -75,6 +85,8 @@ export async function searchCatalogObjects(
         sql`${catalogObjects.searchText} LIKE ${likePattern} ESCAPE '\\'`,
         sql`${catalogObjects.searchText} LIKE ${compactPattern} ESCAPE '\\'`,
         sql`lower(${catalogObjects.commonName}) LIKE ${likePattern} ESCAPE '\\'`,
+        eq(catalogObjects.designation, normalized),
+        eq(catalogObjects.designation, padded),
         eq(catalogObjects.messier, normalized),
         eq(catalogObjects.ngc, normalized),
         eq(catalogObjects.ic, normalized),
@@ -98,7 +110,7 @@ export async function searchCatalogObjects(
   if (rawQuery) {
     orderByClauses.push(
       asc(
-        sql<number>`CASE WHEN ${catalogObjects.designation} = ${normalized} OR ${catalogObjects.messier} = ${normalized} OR ${catalogObjects.ngc} = ${normalized} OR ${catalogObjects.ic} = ${normalized} THEN 0 ELSE 1 END`,
+        sql<number>`CASE WHEN ${catalogObjects.designation} = ${normalized} OR ${catalogObjects.designation} = ${padded} OR ${catalogObjects.messier} = ${normalized} OR ${catalogObjects.ngc} = ${normalized} OR ${catalogObjects.ic} = ${normalized} THEN 0 ELSE 1 END`,
       ),
     );
   }
@@ -131,7 +143,12 @@ export async function listPublishedPhotos(db: PolarisDb, options: ListPublishedP
 
   return db.query.photos.findMany({
     where: eq(photos.status, "published"),
-    orderBy: [desc(photos.publishedAt), desc(photos.createdAt)],
+    orderBy: [
+      desc(sql`unixepoch(${photos.publishedAt}, 'subsec')`),
+      desc(photos.publishedAt),
+      desc(sql`unixepoch(${photos.createdAt}, 'subsec')`),
+      desc(photos.createdAt),
+    ],
     limit,
     offset,
     with: {

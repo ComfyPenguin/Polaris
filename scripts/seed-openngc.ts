@@ -23,7 +23,7 @@ function parseCliArgs(argv: string[]): CliOptions {
   let mode: TargetMode = "local";
   let allowProduction = false;
   const inputs: string[] = [];
-  let outPath = path.resolve(process.cwd(), ".wrangler/openngc-seed.sql");
+  let explicitOutPath: string | undefined;
   let batchSize = 50;
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -45,7 +45,7 @@ function parseCliArgs(argv: string[]): CliOptions {
     } else if (arg === "--out") {
       const value = argv[++i];
       if (!value) throw new Error("--out requires a file path");
-      outPath = path.resolve(process.cwd(), value);
+      explicitOutPath = path.resolve(process.cwd(), value);
     } else if (arg === "--batch-size") {
       const value = Number(argv[++i]);
       if (!Number.isInteger(value) || value <= 0) {
@@ -56,6 +56,9 @@ function parseCliArgs(argv: string[]): CliOptions {
       throw new Error(`Unknown argument: ${arg}`);
     }
   }
+
+  const outPath =
+    explicitOutPath ?? path.resolve(process.cwd(), `.wrangler/openngc-seed-${mode}.sql`);
 
   return { mode, allowProduction, inputs, outPath, batchSize };
 }
