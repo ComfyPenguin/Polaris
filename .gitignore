@@ -73,11 +73,17 @@ Thumbs.db
 *.fts
 *.FTS
 *.fit.fz
+*.FIT.FZ
+*.FIT.fz
 *.fits.fz
+*.FITS.FZ
+*.FITS.fz
 *.xisf
 *.XISF
 *.xsgn
+*.XSGN
 *.xosm
+*.XOSM
 *.ser
 *.SER
 *.raw
