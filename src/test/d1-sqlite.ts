@@ -64,14 +64,13 @@ class SqliteD1PreparedStatement {
 
   async raw<T = unknown[]>(options?: { columnNames?: boolean }): Promise<T[]> {
     const stmt = this.db.prepare(this.query);
-    const rows = stmt.all(...this.params) as Array<Record<string, unknown>>;
-    if (rows.length === 0) return [];
-    const keys = Object.keys(rows[0]!);
-    const data = rows.map((row) => keys.map((key) => row[key]));
+    stmt.setReturnArrays(true);
+    const rows = stmt.all(...this.params) as unknown as unknown[][];
     if (options?.columnNames) {
-      return [keys as unknown as T, ...(data as unknown as T[])];
+      const columnNames = stmt.columns().map((col) => col.name);
+      return [columnNames, ...rows] as unknown as T[];
     }
-    return data as unknown as T[];
+    return rows as unknown as T[];
   }
 }
 
@@ -92,11 +91,20 @@ export function createInMemoryD1(): InMemoryD1Context {
       return new SqliteD1PreparedStatement(sqlite, query) as unknown as D1PreparedStatement;
     },
     async batch<T = unknown>(statements: D1PreparedStatement[]) {
-      const results = [];
-      for (const statement of statements) {
-        results.push(await statement.all<T>());
+      sqlite.exec("BEGIN");
+      try {
+        const results = [];
+        for (const statement of statements) {
+          results.push(await statement.all<T>());
+        }
+        sqlite.exec("COMMIT");
+        return results;
+      } catch (error) {
+        if (sqlite.isTransaction) {
+          sqlite.exec("ROLLBACK");
+        }
+        throw error;
       }
-      return results;
     },
     async exec(query: string) {
       sqlite.exec(query);

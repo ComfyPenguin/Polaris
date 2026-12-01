@@ -19,10 +19,16 @@ reviews:
     - "!**/package-lock.json"
     - "!**/dist/**"
     - "!**/.next/**"
+    - "!**/.next-docs/**"
     - "!**/.open-next/**"
+    - "!**/.wrangler/**"
     - "!**/coverage/**"
+    - "!**/.vitest/**"
     - "!**/playwright-report/**"
+    - "!**/test-results/**"
+    - "!**/blob-report/**"
     - "!**/drizzle/meta/**"
+    - "!**/.agents/**"
   path_instructions:
     - path: ".github/workflows/**"
       instructions: |
