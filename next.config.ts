@@ -5,8 +5,12 @@ initOpenNextCloudflareForDev();
 
 const nextConfig: NextConfig = {
   agentRules: false,
+  typedRoutes: true,
   images: {
     unoptimized: true,
+  },
+  experimental: {
+    optimizePackageImports: ["lucide-react"],
   },
 };
 

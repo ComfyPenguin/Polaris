@@ -1,8 +1,14 @@
 .next
+.next-docs/
 .open-next
 .wrangler
 node_modules
 coverage
+.vitest/
+playwright-report/
+test-results/
+blob-report/
+.agents/
 pnpm-lock.yaml
 cloudflare-env.d.ts
 next-env.d.ts

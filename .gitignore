@@ -4,10 +4,10 @@ node_modules/
 
 # Frameworks & build outputs
 .next/
+.next-docs/
 .open-next/
 next-env.d.ts
 *.tsbuildinfo
-.astro/
 dist/
 out/
 build/
@@ -18,15 +18,33 @@ build/
 .wrangler/
 .dev.vars
 .dev.vars.*
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
 
 # Environment variables (keep .env.example committed)
 .env
 .env.*
 !.env.example
 
+# Security / certificates
+*.pem
+*.key
+*.p12
+*.pfx
+
+# AI agent local skills (keep skills-lock.json tracked)
+.agents/
+
 # Testing & coverage
 coverage/
+.vitest/
 playwright-report/
+playwright/.cache/
+playwright/.auth/
 test-results/
 blob-report/
 
@@ -41,17 +59,40 @@ pnpm-debug.log*
 .DS_Store
 Thumbs.db
 .idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
 *.swp
 *.swo
 
 # Local astrophotography raw / heavy master files (never commit to git)
 *.fit
+*.FIT
 *.fits
+*.FITS
+*.fts
+*.FTS
+*.fit.fz
+*.fits.fz
 *.xisf
+*.XISF
+*.xsgn
+*.xosm
+*.ser
+*.SER
+*.raw
+*.RAW
 *.cr2
+*.CR2
 *.cr3
+*.CR3
 *.nef
+*.NEF
 *.arw
+*.ARW
 *.dng
+*.DNG
 *.tif
+*.TIF
 *.tiff
+*.TIFF
