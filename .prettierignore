@@ -6,5 +6,6 @@ coverage
 pnpm-lock.yaml
 cloudflare-env.d.ts
 next-env.d.ts
+drizzle/meta/
 *.tsbuildinfo
 *.md
