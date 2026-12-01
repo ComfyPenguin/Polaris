@@ -5,18 +5,19 @@
 
 **Polaris** (`https://polaris.andypr.dev`) es una aplicación web inmersiva de astrofotografía con estética de observatorio cinematográfico, estudio privado de subida (`/admin`), almacenamiento y CDN en Cloudflare R2 (`cdn.polaris.andypr.dev`) y un pipeline automático de **Plate Solving** para identificar objetos celestes, coordenadas y metadatos de captura.
 
-> **Estado actual:** `M0: Gestión & Setup` — especificación de arquitectura cerrada y roadmap inicial listo en Linear (`ComfyLinear / Polaris`) antes del scaffolding de la aplicación en `M1`.
+> **Estado actual:** `M1: Portfolio + R2` — `COM-5`, `COM-6` y `COM-11` completados (arquitectura, scaffolding Next.js/OpenNext y esquema D1 con OpenNGC); siguiente hito: `COM-8` (integración de Cloudflare R2 y Presigned URLs).
 
 ---
 
 ## Arquitectura y stack técnico
 
-Consulta la especificación completa y el diagrama de sistema en [`docs/architecture.md`](docs/architecture.md):
+Consulta la especificación completa, el diagrama de sistema, la estructura de carpetas y la matriz de skills en [`docs/architecture.md`](docs/architecture.md):
 
 - **Frontend y API:** Next.js (App Router + TypeScript estricto) sobre `@opennextjs/cloudflare`, Tailwind CSS, `shadcn/ui`, Motion y fondo estelar WebGL/Canvas (interfaz pública en español).
-- **Plataforma Cloudflare:** Workers, D1 (Drizzle ORM + catálogo OpenNGC), R2 (`polaris-dev` / `polaris-prod`), Cloudflare Workflows y Cloudflare Access (Zero Trust JWT).
+- **Plataforma Cloudflare:** Workers, D1 (Drizzle ORM + catálogo OpenNGC), R2 (`polaris-dev` / `polaris-prod`), Cloudflare Workflows (`workers/plate-solver/`) y Cloudflare Access (Zero Trust JWT).
 - **Procesamiento en navegador:** WebWorker dedicado para generar variantes WebP optimizadas y extraer cabeceras EXIF/FITS/XISF antes de subir directo a R2 vía Presigned URLs.
 - **Plate Solving:** Cloudflare Workflow con Astrometry.net y enriquecimiento científico con OpenNGC + SIMBAD.
+- **Estructura del repositorio:** código web y capas `server/`, `db/`, `lib/` y `workers/` bajo `src/`, Worker astrométrico dedicado en `workers/plate-solver/` y pruebas E2E en `e2e/` (consulta el árbol detallado en [`docs/architecture.md`](docs/architecture.md)).
 
 ---
 
