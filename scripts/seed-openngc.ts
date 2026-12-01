@@ -15,7 +15,7 @@ interface CliOptions {
   mode: TargetMode;
   allowProduction: boolean;
   inputs: string[];
-  outPath: string;
+  outPath?: string;
   batchSize: number;
 }
 
@@ -58,7 +58,10 @@ function parseCliArgs(argv: string[]): CliOptions {
   }
 
   const outPath =
-    explicitOutPath ?? path.resolve(process.cwd(), `.wrangler/openngc-seed-${mode}.sql`);
+    explicitOutPath ??
+    (mode === "sql-only"
+      ? path.resolve(process.cwd(), ".wrangler/openngc-seed-sql-only.sql")
+      : undefined);
 
   return { mode, allowProduction, inputs, outPath, batchSize };
 }
@@ -106,29 +109,46 @@ async function main() {
   }
 
   const sqlOutput = buildOpenNgcSeedSql(records, options.batchSize);
-  fs.mkdirSync(path.dirname(options.outPath), { recursive: true });
-  fs.writeFileSync(options.outPath, sqlOutput, "utf8");
 
-  console.log(`Generated ${records.length} deduplicated OpenNGC records -> ${options.outPath}`);
-
-  if (options.mode === "sql-only") {
-    return;
+  let tempDir: string | undefined;
+  let sqlPath: string;
+  if (options.outPath) {
+    sqlPath = options.outPath;
+    fs.mkdirSync(path.dirname(sqlPath), { recursive: true });
+  } else {
+    const wranglerDir = path.resolve(process.cwd(), ".wrangler");
+    fs.mkdirSync(wranglerDir, { recursive: true });
+    tempDir = fs.mkdtempSync(path.join(wranglerDir, `openngc-seed-${options.mode}-`));
+    sqlPath = path.join(tempDir, "seed.sql");
   }
 
-  const wranglerArgs = ["d1", "execute", "DB", "--file", options.outPath];
-  if (options.mode === "local") {
-    wranglerArgs.push("--local");
-  } else if (options.mode === "remote-dev") {
-    wranglerArgs.push("--remote", "--env", "dev", "-y");
-  } else if (options.mode === "remote-production") {
-    wranglerArgs.push("--remote", "--env", "production", "-y");
-  }
+  try {
+    fs.writeFileSync(sqlPath, sqlOutput, "utf8");
+    console.log(`Generated ${records.length} deduplicated OpenNGC records -> ${sqlPath}`);
 
-  console.log(`Executing: wrangler ${wranglerArgs.join(" ")}`);
-  execFileSync("wrangler", wranglerArgs, {
-    stdio: "inherit",
-    env: { ...process.env, CI: "true" },
-  });
+    if (options.mode === "sql-only") {
+      return;
+    }
+
+    const wranglerArgs = ["d1", "execute", "DB", "--file", sqlPath];
+    if (options.mode === "local") {
+      wranglerArgs.push("--local");
+    } else if (options.mode === "remote-dev") {
+      wranglerArgs.push("--remote", "--env", "dev", "-y");
+    } else if (options.mode === "remote-production") {
+      wranglerArgs.push("--remote", "--env", "production", "-y");
+    }
+
+    console.log(`Executing: wrangler ${wranglerArgs.join(" ")}`);
+    execFileSync("wrangler", wranglerArgs, {
+      stdio: "inherit",
+      env: { ...process.env, CI: "true" },
+    });
+  } finally {
+    if (tempDir) {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  }
 }
 
 main().catch((error: unknown) => {
