@@ -22,6 +22,7 @@ reviews:
     - "!**/.open-next/**"
     - "!**/coverage/**"
     - "!**/playwright-report/**"
+    - "!**/drizzle/meta/**"
   path_instructions:
     - path: ".github/workflows/**"
       instructions: |
