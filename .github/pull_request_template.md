@@ -9,12 +9,12 @@ Fixes COM-
 - 
 
 ## Cómo probarlo
-- [ ] Comprobaciones ejecutadas en local (`lint`, `typecheck`, `test`, `build`)
+- [ ] Comprobaciones ejecutadas en local (`lint`, `format:check`, `typecheck`, `test`, `build:cf`)
 - 
 
 ## Checklist
 - [ ] Checks de CI (`ci` y `secret-scan`) en verde
 - [ ] Cero secretos, credenciales ni archivos `.env` / `.dev.vars` reales incluidos
-- [ ] Tests unitarios/E2E añadidos o actualizados (si aplica)
+- [ ] Tests escritos siguiendo TDD (Rojo → Verde → Refactor) cubriendo contratos y casos borde (o justificado si el cambio es solo docs/config/CSS)
 - [ ] Comentarios de CodeRabbit revisados y atendidos
 - [ ] Ticket de Linear enlazado y actualizado a `In Review`
