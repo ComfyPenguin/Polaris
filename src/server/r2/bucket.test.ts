@@ -307,6 +307,69 @@ describe("R2Bucket staging, promotion, and deletion operations", () => {
         });
       }
     });
+
+    it("enforces atomic create-if-not-exists on concurrent streamed put() calls with onlyIf", async () => {
+      const bucket = new InMemoryR2Bucket();
+      const makeStream = (text: string) =>
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(text));
+            controller.close();
+          },
+        });
+
+      const [first, second] = await Promise.all([
+        bucket.put("public/photos/photo-1/thumb.webp", makeStream("writer-a"), {
+          onlyIf: { etagDoesNotMatch: "*" },
+        }),
+        bucket.put("public/photos/photo-1/thumb.webp", makeStream("writer-b"), {
+          onlyIf: { etagDoesNotMatch: "*" },
+        }),
+      ]);
+
+      const successes = [first, second].filter((result) => result !== null);
+      const nulls = [first, second].filter((result) => result === null);
+      expect(successes).toHaveLength(1);
+      expect(nulls).toHaveLength(1);
+    });
+
+    it("deletes only objects still owned by this attempt during rollback and preserves objects republished concurrently", async () => {
+      let republished = false;
+      const bucket = new InMemoryR2Bucket({
+        shouldFailPut: (key) => key === "public/photos/photo-1/web.webp",
+        beforePut: async (key) => {
+          if (!republished && key === "public/photos/photo-1/web.webp") {
+            republished = true;
+            await bucket.delete("public/photos/photo-1/full.jpg");
+            await bucket.put("public/photos/photo-1/full.jpg", "republished-full", {
+              httpMetadata: { contentType: "image/jpeg" },
+            });
+          }
+        },
+      });
+
+      await bucket.put("private/staging/photo-1/full.jpg", "full-bytes", {
+        httpMetadata: { contentType: "image/jpeg" },
+      });
+      await bucket.put("private/staging/photo-1/thumb.webp", "thumb-bytes", {
+        httpMetadata: { contentType: "image/webp" },
+      });
+      await bucket.put("private/staging/photo-1/web.webp", "web-bytes", {
+        httpMetadata: { contentType: "image/webp" },
+      });
+
+      await expect(promotePhotoVariantsToPublic(bucket, "photo-1")).rejects.toMatchObject({
+        code: "STORAGE_ERROR",
+        status: 500,
+      });
+
+      // thumb.webp still owned by the failed attempt is rolled back
+      expect(await bucket.head("public/photos/photo-1/thumb.webp")).toBeNull();
+      // full.jpg replaced concurrently (new etag/version) must not be deleted
+      const republishedFull = await bucket.get("public/photos/photo-1/full.jpg");
+      expect(republishedFull).not.toBeNull();
+      expect(await republishedFull!.text()).toBe("republished-full");
+    });
   });
 
   describe("unpublishPhotoFromPublic, deletePhotoAssets, and deleteStagingSolveArtifact", () => {

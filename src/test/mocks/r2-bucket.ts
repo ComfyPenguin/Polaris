@@ -219,6 +219,8 @@ export class InMemoryR2Bucket implements R2Bucket {
       throw new Error(`Simulated R2 put failure for key: ${key}`);
     }
 
+    const data = await valueToUint8Array(value);
+
     const onlyIf = options?.onlyIf;
     if (onlyIf) {
       const etagDoesNotMatch =
@@ -228,7 +230,6 @@ export class InMemoryR2Bucket implements R2Bucket {
       }
     }
 
-    const data = await valueToUint8Array(value);
     this.versionCounter += 1;
     const version = `v${this.versionCounter}`;
     const etag = Buffer.from(`${key}:${version}:${data.byteLength}`).toString("hex").slice(0, 32);

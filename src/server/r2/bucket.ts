@@ -175,29 +175,59 @@ export async function deleteKeysByPrefix(
   };
 }
 
-async function rollbackCreatedPublicKeys(
+interface CreatedPublicObject {
+  key: string;
+  etag: string;
+  version: string;
+}
+
+async function rollbackCreatedPublicObjects(
   bucket: R2Bucket,
-  createdPublicKeys: readonly string[],
+  createdObjects: readonly CreatedPublicObject[],
 ): Promise<{ rollbackFailed: boolean; orphanedPublicKeys?: string[] }> {
-  if (createdPublicKeys.length === 0) {
+  if (createdObjects.length === 0) {
     return { rollbackFailed: false };
   }
 
+  let keysPendingCleanup = createdObjects.map((entry) => entry.key);
+
   try {
-    await bucket.delete([...createdPublicKeys]);
+    const heads = await Promise.all(
+      createdObjects.map(async (entry) => ({
+        entry,
+        current: await bucket.head(entry.key),
+      })),
+    );
+
+    const ownedKeysToDelete = heads
+      .filter(
+        ({ entry, current }) =>
+          current !== null && current.etag === entry.etag && current.version === entry.version,
+      )
+      .map(({ entry }) => entry.key);
+
+    keysPendingCleanup = ownedKeysToDelete;
+
+    if (ownedKeysToDelete.length > 0) {
+      await bucket.delete(ownedKeysToDelete);
+    }
     return { rollbackFailed: false };
   } catch {
     return {
       rollbackFailed: true,
-      orphanedPublicKeys: [...createdPublicKeys],
+      orphanedPublicKeys: keysPendingCleanup,
     };
   }
 }
 
 /**
  * Streams promotable variants (`thumb.webp`, `web.webp`, `full.<ext>`) from `private/staging/<photoId>/`
- * to `public/photos/<photoId>/` without overwriting existing public objects, rolling back only keys
- * created by the failed attempt.
+ * to `public/photos/<photoId>/` without overwriting existing public objects.
+ *
+ * Concurrency policy: strict per-`photoId` serialization across publish/withdraw/republish belongs in
+ * the D1 service layer (`COM-15`). Because R2 `delete()` does not accept `onlyIf`, rollback verifies
+ * each object's `etag` and `version` before deleting so a failed attempt cannot remove variants
+ * republished later by another operation.
  */
 export async function promotePhotoVariantsToPublic(
   bucket: R2Bucket,
@@ -262,14 +292,14 @@ export async function promotePhotoVariantsToPublic(
     });
   }
 
-  const createdPublicKeys: string[] = [];
+  const createdPublicObjects: CreatedPublicObject[] = [];
   const promotedKeys: PromotedVariantInfo[] = [];
 
   for (const { sourceKey, destinationKey } of mappings) {
     try {
       const sourceObject = await bucket.get(sourceKey);
       if (!sourceObject) {
-        const rollback = await rollbackCreatedPublicKeys(bucket, createdPublicKeys);
+        const rollback = await rollbackCreatedPublicObjects(bucket, createdPublicObjects);
         throw notFoundError(`Staging object '${sourceKey}' was not found`, {
           photoId: safePhotoId,
           sourceKey,
@@ -288,7 +318,7 @@ export async function promotePhotoVariantsToPublic(
       });
 
       if (putResult === null) {
-        const rollback = await rollbackCreatedPublicKeys(bucket, createdPublicKeys);
+        const rollback = await rollbackCreatedPublicObjects(bucket, createdPublicObjects);
         throw conflictError(`Public destination object '${destinationKey}' already exists`, {
           photoId: safePhotoId,
           destinationKey,
@@ -296,7 +326,11 @@ export async function promotePhotoVariantsToPublic(
         });
       }
 
-      createdPublicKeys.push(destinationKey);
+      createdPublicObjects.push({
+        key: destinationKey,
+        etag: putResult.etag,
+        version: putResult.version,
+      });
       promotedKeys.push({
         sourceKey,
         destinationKey,
@@ -308,7 +342,7 @@ export async function promotePhotoVariantsToPublic(
         throw error;
       }
 
-      const rollback = await rollbackCreatedPublicKeys(bucket, createdPublicKeys);
+      const rollback = await rollbackCreatedPublicObjects(bucket, createdPublicObjects);
       throw storageError(`Failed promoting '${sourceKey}' to '${destinationKey}'`, {
         details: {
           photoId: safePhotoId,
