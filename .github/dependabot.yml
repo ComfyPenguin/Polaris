@@ -25,6 +25,13 @@ updates:
       npm-dependencies:
         patterns:
           - "*"
+    ignore:
+      # eslint-config-next@16.4.6 plugins declare peer support up to eslint ^9
+      - dependency-name: "eslint"
+        versions: [">=10.0.0"]
+      # typescript-eslint@8.74.0 (via eslint-config-next) does not support TypeScript 7.0
+      - dependency-name: "typescript"
+        versions: [">=7.0.0"]
     commit-message:
       prefix: "chore(deps)"
     labels:
