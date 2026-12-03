@@ -12,7 +12,10 @@ interface StoredR2Entry {
 }
 
 export interface InMemoryR2BucketOptions {
+  shouldFailGet?: (key: string) => boolean;
   shouldFailPut?: (key: string) => boolean;
+  shouldFailDelete?: (keys: string[]) => boolean;
+  beforePut?: (key: string) => void | Promise<void>;
 }
 
 function normalizeHttpMetadata(
@@ -162,11 +165,17 @@ function createR2ObjectBody(entry: StoredR2Entry): R2ObjectBody {
  */
 export class InMemoryR2Bucket implements R2Bucket {
   private readonly store = new Map<string, StoredR2Entry>();
+  private readonly shouldFailGet?: (key: string) => boolean;
   private readonly shouldFailPut?: (key: string) => boolean;
+  private readonly shouldFailDelete?: (keys: string[]) => boolean;
+  private readonly beforePut?: (key: string) => void | Promise<void>;
   private versionCounter = 0;
 
   constructor(options: InMemoryR2BucketOptions = {}) {
+    this.shouldFailGet = options.shouldFailGet;
     this.shouldFailPut = options.shouldFailPut;
+    this.shouldFailDelete = options.shouldFailDelete;
+    this.beforePut = options.beforePut;
   }
 
   async head(key: string): Promise<R2Object | null> {
@@ -180,6 +189,9 @@ export class InMemoryR2Bucket implements R2Bucket {
   ): Promise<R2ObjectBody | R2Object | null>;
   async get(key: string, options?: R2GetOptions): Promise<R2ObjectBody | null>;
   async get(key: string): Promise<R2ObjectBody | null> {
+    if (this.shouldFailGet?.(key)) {
+      throw new Error(`Simulated R2 get failure for key: ${key}`);
+    }
     const entry = this.store.get(key);
     return entry ? createR2ObjectBody(entry) : null;
   }
@@ -198,9 +210,22 @@ export class InMemoryR2Bucket implements R2Bucket {
     key: string,
     value: ReadableStream | ArrayBuffer | ArrayBufferView | string | null | Blob,
     options?: R2PutOptions,
-  ): Promise<R2Object> {
+  ): Promise<R2Object | null> {
+    if (this.beforePut) {
+      await this.beforePut(key);
+    }
+
     if (this.shouldFailPut?.(key)) {
       throw new Error(`Simulated R2 put failure for key: ${key}`);
+    }
+
+    const onlyIf = options?.onlyIf;
+    if (onlyIf) {
+      const etagDoesNotMatch =
+        onlyIf instanceof Headers ? onlyIf.get("if-none-match") : onlyIf.etagDoesNotMatch;
+      if (etagDoesNotMatch === "*" && this.store.has(key)) {
+        return null;
+      }
     }
 
     const data = await valueToUint8Array(value);
@@ -225,6 +250,9 @@ export class InMemoryR2Bucket implements R2Bucket {
 
   async delete(keys: string | string[]): Promise<void> {
     const list = Array.isArray(keys) ? keys : [keys];
+    if (this.shouldFailDelete?.(list)) {
+      throw new Error(`Simulated R2 delete failure for keys: ${list.join(", ")}`);
+    }
     for (const key of list) {
       this.store.delete(key);
     }

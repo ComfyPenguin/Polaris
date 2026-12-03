@@ -178,5 +178,38 @@ describe("server environment resolution", () => {
         expect((error as AppError).message).not.toContain("super-secret-purge-token");
       }
     });
+
+    it("rejects mismatched R2_BUCKET_NAME and R2_PUBLIC_BASE_URL when R2_BUCKET_NAME is provided", () => {
+      expect(() =>
+        resolveCdnPurgeConfig({
+          CF_ZONE_ID: "test-zone-id",
+          CF_CACHE_PURGE_API_TOKEN: "test-purge-token",
+          R2_BUCKET_NAME: "polaris-dev",
+          R2_PUBLIC_BASE_URL: "https://cdn.polaris.andypr.dev",
+        }),
+      ).toThrowError(AppError);
+
+      expect(() =>
+        resolveCdnPurgeConfig({
+          CF_ZONE_ID: "test-zone-id",
+          CF_CACHE_PURGE_API_TOKEN: "test-purge-token",
+          R2_BUCKET_NAME: "polaris-prod",
+          R2_PUBLIC_BASE_URL: "https://cdn-dev.polaris.andypr.dev",
+        }),
+      ).toThrowError(AppError);
+
+      expect(
+        resolveCdnPurgeConfig({
+          CF_ZONE_ID: "test-zone-id",
+          CF_CACHE_PURGE_API_TOKEN: "test-purge-token",
+          R2_BUCKET_NAME: "polaris-dev",
+          R2_PUBLIC_BASE_URL: "https://cdn-dev.polaris.andypr.dev",
+        }),
+      ).toEqual({
+        zoneId: "test-zone-id",
+        apiToken: "test-purge-token",
+        publicBaseUrl: "https://cdn-dev.polaris.andypr.dev",
+      });
+    });
   });
 });

@@ -11,7 +11,14 @@ import {
   privateStagingKeySchema,
 } from "@/lib/schemas/uploads";
 import type { CdnPurgeConfig } from "@/server/env";
-import { fromZodError, notFoundError, storageError, validationError } from "@/server/errors";
+import {
+  conflictError,
+  fromZodError,
+  isAppError,
+  notFoundError,
+  storageError,
+  validationError,
+} from "@/server/errors";
 import { purgePhotoCdnCache } from "./cdn-purge";
 
 const DEFAULT_LIST_PAGE_LIMIT = 1000;
@@ -168,9 +175,29 @@ export async function deleteKeysByPrefix(
   };
 }
 
+async function rollbackCreatedPublicKeys(
+  bucket: R2Bucket,
+  createdPublicKeys: readonly string[],
+): Promise<{ rollbackFailed: boolean; orphanedPublicKeys?: string[] }> {
+  if (createdPublicKeys.length === 0) {
+    return { rollbackFailed: false };
+  }
+
+  try {
+    await bucket.delete([...createdPublicKeys]);
+    return { rollbackFailed: false };
+  } catch {
+    return {
+      rollbackFailed: true,
+      orphanedPublicKeys: [...createdPublicKeys],
+    };
+  }
+}
+
 /**
  * Streams promotable variants (`thumb.webp`, `web.webp`, `full.<ext>`) from `private/staging/<photoId>/`
- * to `public/photos/<photoId>/` with best-effort rollback if any copy fails.
+ * to `public/photos/<photoId>/` without overwriting existing public objects, rolling back only keys
+ * created by the failed attempt.
  */
 export async function promotePhotoVariantsToPublic(
   bucket: R2Bucket,
@@ -218,30 +245,56 @@ export async function promotePhotoVariantsToPublic(
     }));
   }
 
+  const existingHeads = await Promise.all(
+    mappings.map(async ({ destinationKey }) => ({
+      destinationKey,
+      exists: (await bucket.head(destinationKey)) !== null,
+    })),
+  );
+  const existingKeys = existingHeads
+    .filter((entry) => entry.exists)
+    .map((entry) => entry.destinationKey);
+
+  if (existingKeys.length > 0) {
+    throw conflictError("Public destination objects already exist; unpublish before re-promoting", {
+      photoId: safePhotoId,
+      existingKeys,
+    });
+  }
+
   const createdPublicKeys: string[] = [];
   const promotedKeys: PromotedVariantInfo[] = [];
 
   for (const { sourceKey, destinationKey } of mappings) {
-    const sourceObject = await bucket.get(sourceKey);
-    if (!sourceObject) {
-      if (createdPublicKeys.length > 0) {
-        await bucket.delete(createdPublicKeys).catch(() => undefined);
-      }
-      throw notFoundError(`Staging object '${sourceKey}' was not found`, {
-        photoId: safePhotoId,
-        sourceKey,
-      });
-    }
-
     try {
+      const sourceObject = await bucket.get(sourceKey);
+      if (!sourceObject) {
+        const rollback = await rollbackCreatedPublicKeys(bucket, createdPublicKeys);
+        throw notFoundError(`Staging object '${sourceKey}' was not found`, {
+          photoId: safePhotoId,
+          sourceKey,
+          ...(rollback.rollbackFailed ? rollback : {}),
+        });
+      }
+
       const contentType = sourceObject.httpMetadata?.contentType;
-      await bucket.put(destinationKey, sourceObject.body, {
+      const putResult = await bucket.put(destinationKey, sourceObject.body, {
+        onlyIf: { etagDoesNotMatch: "*" },
         httpMetadata: {
           ...(contentType ? { contentType } : {}),
           cacheControl: PUBLIC_CACHE_CONTROL,
         },
         customMetadata: sourceObject.customMetadata,
       });
+
+      if (putResult === null) {
+        const rollback = await rollbackCreatedPublicKeys(bucket, createdPublicKeys);
+        throw conflictError(`Public destination object '${destinationKey}' already exists`, {
+          photoId: safePhotoId,
+          destinationKey,
+          ...(rollback.rollbackFailed ? rollback : {}),
+        });
+      }
 
       createdPublicKeys.push(destinationKey);
       promotedKeys.push({
@@ -251,11 +304,18 @@ export async function promotePhotoVariantsToPublic(
         ...(contentType ? { contentType } : {}),
       });
     } catch (error) {
-      if (createdPublicKeys.length > 0) {
-        await bucket.delete(createdPublicKeys).catch(() => undefined);
+      if (isAppError(error)) {
+        throw error;
       }
+
+      const rollback = await rollbackCreatedPublicKeys(bucket, createdPublicKeys);
       throw storageError(`Failed promoting '${sourceKey}' to '${destinationKey}'`, {
-        details: { photoId: safePhotoId, sourceKey, destinationKey },
+        details: {
+          photoId: safePhotoId,
+          sourceKey,
+          destinationKey,
+          ...(rollback.rollbackFailed ? rollback : {}),
+        },
         cause: error,
       });
     }

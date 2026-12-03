@@ -30,7 +30,7 @@ describe("Cloudflare CDN cache purge client", () => {
 
       expect(result).toEqual({
         purged: true,
-        prefixes: ["cdn-dev.polaris.andypr.dev/public/photos/photo-m42"],
+        prefixes: ["cdn-dev.polaris.andypr.dev/public/photos/photo-m42/"],
         cloudflareResultId: "purge-op-999",
       });
 
@@ -43,7 +43,7 @@ describe("Cloudflare CDN cache purge client", () => {
         "Content-Type": "application/json",
       });
       expect(JSON.parse(String(init?.body))).toEqual({
-        prefixes: ["cdn-dev.polaris.andypr.dev/public/photos/photo-m42"],
+        prefixes: ["cdn-dev.polaris.andypr.dev/public/photos/photo-m42/"],
       });
     });
 
@@ -163,6 +163,24 @@ describe("Cloudflare CDN cache purge client", () => {
       }
 
       expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("preserves query strings when building URL purge payloads", async () => {
+      const fetchMock = vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(
+          Response.json({ success: true, result: { id: "query-purge-1" } }, { status: 200 }),
+        );
+
+      const urlWithQuery = "https://cdn-dev.polaris.andypr.dev/public/photos/photo-1/web.webp?v=2";
+      const result = await purgeCdnUrls([urlWithQuery], TEST_PURGE_CONFIG, {
+        fetchImpl: fetchMock,
+      });
+
+      expect(result.files).toEqual([urlWithQuery]);
+      expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body))).toEqual({
+        files: [urlWithQuery],
+      });
     });
   });
 });

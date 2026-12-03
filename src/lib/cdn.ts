@@ -157,10 +157,10 @@ export function buildPublicCdnUrl(baseUrl: string, publicKey: string): string {
 }
 
 /**
- * Builds a scheme-less URL prefix (`host/public/photos/<photoId>`) for Cloudflare Cache Purge by Prefix.
+ * Builds a scheme-less URL prefix (`host/public/photos/<photoId>/`) for Cloudflare Cache Purge by Prefix.
  */
 export function buildCdnPurgePrefix(baseUrl: string, photoId: string): string {
   const normalizedBase = normalizeCdnBaseUrl(baseUrl);
   const safePhotoId = assertValidPhotoId(photoId);
-  return `${normalizedBase.host}/${R2_PUBLIC_PHOTOS_PREFIX}/${safePhotoId}`;
+  return `${normalizedBase.host}/${R2_PUBLIC_PHOTOS_PREFIX}/${safePhotoId}/`;
 }

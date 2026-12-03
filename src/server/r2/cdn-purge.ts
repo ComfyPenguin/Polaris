@@ -183,7 +183,7 @@ export async function purgeCdnUrls(
       throw validationError(`CDN purge URL must target a valid public/photos/ object: '${rawUrl}'`);
     }
 
-    validatedUrls.push(`${parsedUrl.origin}/${parsedKey.data}`);
+    validatedUrls.push(`${parsedUrl.origin}/${parsedKey.data}${parsedUrl.search}`);
   }
 
   const cloudflareResultIds: string[] = [];

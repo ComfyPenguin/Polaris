@@ -75,6 +75,25 @@ function readNormalizedCdnBaseUrl(value: unknown): URL {
   }
 }
 
+function assertBucketMatchesCdnHost(rawBucketName: unknown, normalizedUrl: URL): PolarisBucketName {
+  const parsedBucket = bucketNameSchema.safeParse(rawBucketName);
+  if (!parsedBucket.success) {
+    throw configurationError("Missing or invalid environment configuration: R2_BUCKET_NAME", {
+      variable: "R2_BUCKET_NAME",
+    });
+  }
+
+  const expectedHost = EXPECTED_CDN_HOST_BY_BUCKET[parsedBucket.data];
+  if (normalizedUrl.host.toLowerCase() !== expectedHost) {
+    throw configurationError(
+      `R2_BUCKET_NAME '${parsedBucket.data}' does not match R2_PUBLIC_BASE_URL host '${normalizedUrl.host}'`,
+      { variable: "R2_PUBLIC_BASE_URL" },
+    );
+  }
+
+  return parsedBucket.data;
+}
+
 /**
  * Resolves the `R2_BUCKET` Workers binding or throws a configuration error.
  */
@@ -101,27 +120,14 @@ export function resolveR2S3Config(env: PolarisEnvInput): R2S3Config {
   const accessKeyId = readRequiredVar(env.R2_ACCESS_KEY_ID, "R2_ACCESS_KEY_ID");
   const secretAccessKey = readRequiredVar(env.R2_SECRET_ACCESS_KEY, "R2_SECRET_ACCESS_KEY");
 
-  const parsedBucket = bucketNameSchema.safeParse(env.R2_BUCKET_NAME);
-  if (!parsedBucket.success) {
-    throw configurationError("Missing or invalid environment configuration: R2_BUCKET_NAME", {
-      variable: "R2_BUCKET_NAME",
-    });
-  }
-
   const normalizedUrl = readNormalizedCdnBaseUrl(env.R2_PUBLIC_BASE_URL);
-  const expectedHost = EXPECTED_CDN_HOST_BY_BUCKET[parsedBucket.data];
-  if (normalizedUrl.host.toLowerCase() !== expectedHost) {
-    throw configurationError(
-      `R2_BUCKET_NAME '${parsedBucket.data}' does not match R2_PUBLIC_BASE_URL host '${normalizedUrl.host}'`,
-      { variable: "R2_PUBLIC_BASE_URL" },
-    );
-  }
+  const bucketName = assertBucketMatchesCdnHost(env.R2_BUCKET_NAME, normalizedUrl);
 
   return {
     accountId,
     accessKeyId,
     secretAccessKey,
-    bucketName: parsedBucket.data,
+    bucketName,
     publicBaseUrl: normalizedUrl.origin,
   };
 }
@@ -133,6 +139,10 @@ export function resolveCdnPurgeConfig(env: PolarisEnvInput): CdnPurgeConfig {
   const zoneId = readRequiredVar(env.CF_ZONE_ID, "CF_ZONE_ID");
   const apiToken = readRequiredVar(env.CF_CACHE_PURGE_API_TOKEN, "CF_CACHE_PURGE_API_TOKEN");
   const normalizedUrl = readNormalizedCdnBaseUrl(env.R2_PUBLIC_BASE_URL);
+
+  if (env.R2_BUCKET_NAME !== undefined) {
+    assertBucketMatchesCdnHost(env.R2_BUCKET_NAME, normalizedUrl);
+  }
 
   return {
     zoneId,

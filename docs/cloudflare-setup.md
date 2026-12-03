@@ -45,29 +45,37 @@ El navegador sube los derivados (`thumb.webp`, `web.webp`, `solve.jpg` y `full.<
 ### Política recomendada para `polaris-dev` (`cors-dev.json` temporal, no commitear si contiene dominios locales específicos innecesarios)
 
 ```json
-[
-  {
-    "AllowedOrigins": ["http://localhost:3000"],
-    "AllowedMethods": ["PUT"],
-    "AllowedHeaders": ["Content-Type"],
-    "ExposeHeaders": ["ETag"],
-    "MaxAgeSeconds": 600
-  }
-]
+{
+  "rules": [
+    {
+      "allowed": {
+        "origins": ["http://localhost:3000"],
+        "methods": ["PUT"],
+        "headers": ["Content-Type"]
+      },
+      "exposeHeaders": ["ETag"],
+      "maxAgeSeconds": 600
+    }
+  ]
+}
 ```
 
 ### Política recomendada para `polaris-prod`
 
 ```json
-[
-  {
-    "AllowedOrigins": ["https://polaris.andypr.dev"],
-    "AllowedMethods": ["PUT"],
-    "AllowedHeaders": ["Content-Type"],
-    "ExposeHeaders": ["ETag"],
-    "MaxAgeSeconds": 600
-  }
-]
+{
+  "rules": [
+    {
+      "allowed": {
+        "origins": ["https://polaris.andypr.dev"],
+        "methods": ["PUT"],
+        "headers": ["Content-Type"]
+      },
+      "exposeHeaders": ["ETag"],
+      "maxAgeSeconds": 600
+    }
+  ]
+}
 ```
 
 Aplicación y verificación con Wrangler:
@@ -121,7 +129,7 @@ En **Caching** → **Cache Rules**, configura una regla para `http.host in {"cdn
 
 Al despublicar o eliminar una captura, `unpublishPhotoFromPublic()` y `deletePhotoAssets()` borran los objetos bajo `public/photos/<photoId>/` y llaman a `purgePhotoCdnCache()`, que invoca:
 
-`POST https://api.cloudflare.com/client/v4/zones/{CF_ZONE_ID}/purge_cache` con `{ "prefixes": ["cdn.polaris.andypr.dev/public/photos/<photoId>"] }` (sin esquema `https://`).
+`POST https://api.cloudflare.com/client/v4/zones/{CF_ZONE_ID}/purge_cache` con `{ "prefixes": ["cdn.polaris.andypr.dev/public/photos/<photoId>/"] }` (sin esquema `https://` y con barra final para no afectar a IDs con prefijo común).
 
 ### Checklist de verificación con `curl`
 
@@ -170,7 +178,8 @@ done
 
 ## 6. Regla recomendada de Object Lifecycle (cuota gratuita de 10 GB)
 
-Para evitar que subidas interrumpidas o artefactos temporales `solve.jpg` huérfanos consuman la cuota gratuita de **10 GB/mes** en R2 Standard:
+Para evitar que subidas interrumpidas o artefactos temporales `solve.jpg` huérfanos consuman la cuota gratuita de **10 GB/mes** en R2 Standard sin comprometer los borradores:
 
-- Añade una regla de **Object Lifecycle** en `polaris-dev` (por ejemplo, expirar objetos bajo `private/staging/` tras 7–14 días en dev, o abortar multipart uploads incompletos tras 1 día).
-- En `polaris-prod`, recuerda que `private/staging/<photoId>/` conserva `thumb.webp`, `web.webp` y `full.<ext>` cuando una captura pasa a borrador o se despublica (`unpublishPhotoFromPublic()`), por lo que **no** debes aplicar expiración automática agresiva sobre todo `private/staging/` en producción; limita la regla de lifecycle en producción a abortar multipart uploads incompletos tras 1 día (y confía en `deleteStagingSolveArtifact()` / `deletePhotoAssets()` para la limpieza puntual).
+- Tanto en `polaris-dev` como en `polaris-prod`, configura la regla de **Object Lifecycle** para **abortar cargas multipart incompletas tras 1 día**.
+- **No** apliques expiración automática general sobre el prefijo `private/staging/` en ninguno de los dos entornos: `private/staging/<photoId>/` conserva `thumb.webp`, `web.webp` y `full.<ext>` necesarios cuando una captura en borrador o despublicada mediante `unpublishPhotoFromPublic()` vuelve a publicarse con `promotePhotoVariantsToPublic()`.
+- Para limpiar los temporales de resolución astrométrica y capturas descartadas, confía en `deleteStagingSolveArtifact()` (elimina `solve.jpg`) y `deletePhotoAssets()`, o limpia en un job periódico únicamente objetos de staging identificados en D1 como abandonados.
