@@ -126,6 +126,20 @@ describe("server environment resolution", () => {
         expect((error as AppError).message).not.toContain("super-sensitive-secret-value");
       }
     });
+
+    it("rejects R2_ACCOUNT_ID containing invalid hostname characters", () => {
+      for (const badAccountId of ["bad.host/evil", "acct@evil.com", "short", "a".repeat(65)]) {
+        expect(() =>
+          resolveR2S3Config({
+            R2_ACCOUNT_ID: badAccountId,
+            R2_ACCESS_KEY_ID: "test-r2-access-key",
+            R2_SECRET_ACCESS_KEY: "test-r2-secret-key",
+            R2_BUCKET_NAME: "polaris-dev",
+            R2_PUBLIC_BASE_URL: "https://cdn-dev.polaris.andypr.dev",
+          }),
+        ).toThrowError(AppError);
+      }
+    });
   });
 
   describe("resolveCdnPurgeConfig", () => {

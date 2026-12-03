@@ -47,6 +47,10 @@ export interface CdnPurgeConfig {
 }
 
 const nonEmptyEnvString = z.string().trim().min(1);
+const r2AccountIdSchema = z
+  .string()
+  .trim()
+  .regex(/^[a-zA-Z0-9-]{8,64}$/);
 const bucketNameSchema = z.enum(R2_BUCKET_NAMES);
 
 function readRequiredVar(value: unknown, varName: string): string {
@@ -87,7 +91,13 @@ export function resolveR2BucketBinding(env: PolarisEnvInput): R2Bucket {
  * Validates and extracts S3-compatible R2 credentials and environment-isolated bucket settings.
  */
 export function resolveR2S3Config(env: PolarisEnvInput): R2S3Config {
-  const accountId = readRequiredVar(env.R2_ACCOUNT_ID, "R2_ACCOUNT_ID");
+  const parsedAccountId = r2AccountIdSchema.safeParse(env.R2_ACCOUNT_ID);
+  if (!parsedAccountId.success) {
+    throw configurationError("Missing or invalid environment configuration: R2_ACCOUNT_ID", {
+      variable: "R2_ACCOUNT_ID",
+    });
+  }
+  const accountId = parsedAccountId.data;
   const accessKeyId = readRequiredVar(env.R2_ACCESS_KEY_ID, "R2_ACCESS_KEY_ID");
   const secretAccessKey = readRequiredVar(env.R2_SECRET_ACCESS_KEY, "R2_SECRET_ACCESS_KEY");
 
