@@ -151,10 +151,11 @@ Polaris no pretende ser una cuadrícula estática, sino una experiencia inmersiv
 
 ## 9. Estrategia de testing y roadmap (`M0`–`M3`)
 
-### Qué se testea en cada capa
-- **Vitest (unit e integración)**: parsers de coordenadas RA/Dec, parseo de cabeceras FITS/XISF, respuestas de Astrometry.net/OpenNGC/SIMBAD (mockeadas), validadores de Presigned URLs de R2 y matriz completa de rechazo JWT en `/admin`.
+### Metodología y cobertura por capa
+- **TDD estricto (Rojo → Verde → Refactor)**: toda nueva funcionalidad, endpoint, servicio, parser, hook o bugfix comienza escribiendo los tests que especifican el comportamiento y verificando su fallo antes de escribir el código de producción (detalle completo en [`AGENTS.md`](../AGENTS.md)).
+- **Vitest (unit, integración y UI)**: parsers de coordenadas RA/Dec, parseo de cabeceras FITS/XISF, respuestas de Astrometry.net/OpenNGC/SIMBAD (mockeadas), validadores de Presigned URLs de R2, servicios editoriales y matriz completa de rechazo JWT en `/admin`.
 - **Playwright (E2E en PRs a `main`)**: carga del portfolio público, visor `/capturas/[slug]`, bloqueo de `/admin` sin credenciales válidas y flujo de subida/borrador mockeado.
-- **CI + Security**: `lint`, `typecheck`, `test`, `build`, `gitleaks` y revisión automática en español con CodeRabbit.
+- **CI + Security**: `lint`, `format:check`, `typecheck`, `test`, `build:cf`, `gitleaks` y revisión automática en español con CodeRabbit.
 
 ### Roadmap en Linear (`ComfyLinear / Polaris`)
 

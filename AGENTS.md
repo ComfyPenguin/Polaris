@@ -74,9 +74,10 @@ La rama `main` está protegida: **no se permite push directo a `main`**. Todo ca
 2. **Crear rama desde `main` actualizado**:
    - Formato: `<tipo>/COM-XX-descripcion-corta` (ej. `feat/COM-12-r2-presigned-upload`, `fix/COM-18-admin-auth-guard`, `chore/COM-20-update-ci`).
    - Tipos válidos: `feat`, `fix`, `chore`, `docs`, `test`, `refactor`.
-3. **Implementar y testear en local**:
+3. **Implementar siguiendo TDD estricto y testear en local**:
+   - Aplica el ciclo **Rojo → Verde → Refactor** (ver sección 6): escribe primero los tests que especifican el comportamiento esperado, comprueba que fallan, implementa el código mínimo para pasarlos y refactoriza manteniendo la suite en verde.
    - Escribe cambios acotados y limpios con commits en formato Conventional Commits en inglés.
-   - Ejecuta los checks disponibles (`lint`, `typecheck`, `test`, `build`) antes de subir cambios.
+   - Ejecuta los checks disponibles (`lint`, `format:check`, `typecheck`, `test`, `build:cf`) antes de subir cambios.
 4. **Abrir Pull Request en GitHub**:
    - Completa la plantilla `.github/pull_request_template.md` en español.
    - Incluye `Fixes COM-XX` (o `Relates to COM-XX`) en el cuerpo del PR.
@@ -90,19 +91,33 @@ La rama `main` está protegida: **no se permite push directo a `main`**. Todo ca
 
 ---
 
-## 6. Estrategia de Testing y CI
+## 6. Estrategia de Testing, TDD y CI
+
+### Metodología TDD obligatoria (Rojo → Verde → Refactor)
+
+Todo desarrollo de lógica, endpoints, servicios, esquemas, parsers, hooks, componentes con estado/interacción o correcciones de bugs sigue **TDD estricto**:
+
+1. **Rojo (Red)**: antes de escribir código de producción, escribe el test unitario, de integración o de UI co-localizado (`*.test.ts` / `*.test.tsx`) que define el contrato y los casos borde esperados, y **ejecútalo para confirmar que falla por la razón correcta** (`pnpm run test` o `pnpm run test:watch`).
+2. **Verde (Green)**: implementa únicamente el código de producción mínimo necesario para que el test pase sin romper los existentes.
+3. **Refactor**: limpia, simplifica y extrae abstracciones si procede manteniendo el 100 % de los tests en verde.
+4. **Bugfixes con test de regresión**: ante cualquier bug, el primer paso obligatorio es escribir un test que reproduzca el fallo antes de aplicar el arreglo.
+5. **Foco en contratos, no en detalles internos**: testea comportamiento observable, validaciones Zod, autorización (`401`/`403`), errores de dominio y casos límite. Usa mocks únicamente en fronteras externas (R2, Astrometry.net, SIMBAD, JWKS) y el adaptador SQLite en memoria (`src/test/d1-sqlite.ts`) para D1.
+6. **Excepciones permitidas**: documentación pura, configuración de tooling, migraciones SQL autogeneradas o ajustes puramente visuales/CSS sin lógica condicional (indicarlo brevemente en el PR).
+
+### Checks y pipelines de CI
 
 - **Seguridad (`Security` / job `secret-scan`)**:
   - Comprueba que no existan ficheros `.env` / `.dev.vars` trackeados y ejecuta `gitleaks` sobre el historial.
 - **Integración Continua (`CI` / job `ci`)**:
   - Valida sintaxis YAML de configuración y workflows.
-  - Cuando exista `package.json`, ejecuta `lint`, `typecheck`, `test` (Vitest) y `build`.
+  - Cuando exista `package.json`, ejecuta `lint`, `format:check`, `typecheck`, `test` (Vitest) y `build:cf`.
 - **End-to-End (`CI` / job `e2e`)**:
   - Se ejecuta en Pull Requests hacia `main` cuando exista configuración de Playwright (`test:e2e`) para validar flujos críticos (carga del portfolio, bloqueo de `/admin` sin sesión, flujo de subida).
 - **Qué testear con prioridad (Vitest + Playwright)**:
-  - Parsers de coordenadas RA/Dec y respuestas de Astrometry.net / catálogos.
-  - Autorización de acceso único en `/admin` y validación de payloads/presigned URLs de R2 (con mocks).
-  - Flujos críticos de UI en Playwright.
+  - Parsers de coordenadas RA/Dec, EXIF/FITS/XISF y respuestas de Astrometry.net / catálogos.
+  - Autorización de acceso único en `/admin` (matriz completa de rechazo JWT) y validación de payloads/presigned URLs de R2 (con mocks).
+  - Servicios transaccionales/idempotentes (`create`, `publish`, `unpublish`, borrado) y consultas D1.
+  - Flujos críticos de UI y accesibilidad en Vitest (`ui`) y Playwright (`e2e/`).
 
 ---
 
