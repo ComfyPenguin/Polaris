@@ -27,12 +27,19 @@
       "migrations_dir": "drizzle",
     },
   ],
+  "r2_buckets": [
+    {
+      "binding": "R2_BUCKET",
+      "bucket_name": "polaris-dev",
+      "preview_bucket_name": "polaris-dev",
+    },
+  ],
   "vars": {
     "PUBLIC_SITE_URL": "http://localhost:3000",
     "R2_PUBLIC_BASE_URL": "https://cdn-dev.polaris.andypr.dev",
     "R2_BUCKET_NAME": "polaris-dev",
   },
-  // Bindings de R2 (COM-8) y Workflows (COM-14) se añadiran por entorno en sus tickets.
+  // Bindings de Workflows (COM-14) se añadirán por entorno en su ticket.
   "env": {
     "dev": {
       "name": "polaris-dev",
@@ -42,6 +49,13 @@
           "database_name": "polaris-dev",
           "database_id": "028aa338-e3cc-4df9-8ecd-fadfea0208c2",
           "migrations_dir": "drizzle",
+        },
+      ],
+      "r2_buckets": [
+        {
+          "binding": "R2_BUCKET",
+          "bucket_name": "polaris-dev",
+          "preview_bucket_name": "polaris-dev",
         },
       ],
       "vars": {
@@ -58,6 +72,12 @@
           "database_name": "polaris-prod",
           "database_id": "c7a28c9c-ca41-4b8e-9cd5-06fc2cf4acfa",
           "migrations_dir": "drizzle",
+        },
+      ],
+      "r2_buckets": [
+        {
+          "binding": "R2_BUCKET",
+          "bucket_name": "polaris-prod",
         },
       ],
       "routes": [
