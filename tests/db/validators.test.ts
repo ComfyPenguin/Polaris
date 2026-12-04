@@ -6,7 +6,7 @@ import {
   r2KeySchema,
   raDegSchema,
   slugSchema,
-} from "./validators";
+} from "@/db/validators";
 
 describe("database input validators", () => {
   it("validates URL slugs", () => {

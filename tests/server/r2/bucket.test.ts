@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { InMemoryR2Bucket } from "@/test/mocks/r2-bucket";
+import { InMemoryR2Bucket } from "@tests/mocks/r2-bucket";
 import { AppError } from "@/server/errors";
 import {
   PUBLIC_CACHE_CONTROL,
@@ -9,7 +9,7 @@ import {
   listKeysByPrefix,
   promotePhotoVariantsToPublic,
   unpublishPhotoFromPublic,
-} from "./bucket";
+} from "@/server/r2/bucket";
 
 describe("R2Bucket staging, promotion, and deletion operations", () => {
   describe("listKeysByPrefix and deleteKeysByPrefix", () => {

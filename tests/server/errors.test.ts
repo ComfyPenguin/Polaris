@@ -12,7 +12,7 @@ import {
   toErrorResponse,
   unauthorizedError,
   validationError,
-} from "./errors";
+} from "@/server/errors";
 
 describe("server domain errors", () => {
   it("constructs AppError instances with expected codes, HTTP statuses, and expose flags", () => {

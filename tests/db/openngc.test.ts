@@ -5,7 +5,7 @@ import {
   parseDeclinationDeg,
   parseOpenNgcCsv,
   parseRightAscensionDeg,
-} from "./openngc";
+} from "@/db/openngc";
 
 describe("astronomical coordinate parsers", () => {
   it("parses Right Ascension HH:MM:SS.ss into decimal degrees", () => {

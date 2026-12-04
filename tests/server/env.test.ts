@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { InMemoryR2Bucket } from "@/test/mocks/r2-bucket";
-import { AppError } from "./errors";
-import { resolveCdnPurgeConfig, resolveR2BucketBinding, resolveR2S3Config } from "./env";
+import { InMemoryR2Bucket } from "@tests/mocks/r2-bucket";
+import { AppError } from "@/server/errors";
+import { resolveCdnPurgeConfig, resolveR2BucketBinding, resolveR2S3Config } from "@/server/env";
 
 describe("server environment resolution", () => {
   describe("resolveR2BucketBinding", () => {

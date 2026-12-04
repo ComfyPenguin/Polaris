@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { CdnPurgeConfig } from "@/server/env";
 import { AppError } from "@/server/errors";
-import { purgeCdnUrls, purgePhotoCdnCache } from "./cdn-purge";
+import { purgeCdnUrls, purgePhotoCdnCache } from "@/server/r2/cdn-purge";
 
 const TEST_PURGE_CONFIG: CdnPurgeConfig = {
   zoneId: "test-zone-123",

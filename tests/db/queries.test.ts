@@ -3,27 +3,27 @@ import fs from "node:fs";
 import path from "node:path";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { applyDrizzleMigrations, createInMemoryD1 } from "@/test/d1-sqlite";
-import { createDb } from "./index";
-import { buildOpenNgcSeedSql, parseOpenNgcCsv } from "./openngc";
+import { applyDrizzleMigrations, createInMemoryD1 } from "@tests/helpers/d1-sqlite";
+import { createDb } from "@/db";
+import { buildOpenNgcSeedSql, parseOpenNgcCsv } from "@/db/openngc";
 import {
   findCatalogObjectByDesignation,
   getPublishedPhotoBySlug,
   listPublishedPhotos,
   searchCatalogObjects,
-} from "./queries";
+} from "@/db/queries";
 import {
   catalogObjects,
   detectedObjects,
   equipmentProfiles,
   photos,
   photoVariants,
-} from "./schema";
+} from "@/db/schema";
 
 function setupSeededTestDb() {
   const { sqlite, d1 } = createInMemoryD1();
   applyDrizzleMigrations(sqlite, path.resolve(process.cwd(), "drizzle"));
-  const fixturePath = path.resolve(process.cwd(), "src/db/fixtures/openngc-sample.csv");
+  const fixturePath = path.resolve(process.cwd(), "tests/fixtures/openngc-sample.csv");
   const csv = fs.readFileSync(fixturePath, "utf8");
   const seedSql = buildOpenNgcSeedSql(parseOpenNgcCsv(csv), 4);
   sqlite.exec(seedSql);
@@ -39,7 +39,7 @@ describe("D1 Drizzle schema, OpenNGC seeding, and queries", () => {
     };
     expect(firstCountRow.count).toBe(10);
 
-    const fixturePath = path.resolve(process.cwd(), "src/db/fixtures/openngc-sample.csv");
+    const fixturePath = path.resolve(process.cwd(), "tests/fixtures/openngc-sample.csv");
     const seedSql = buildOpenNgcSeedSql(parseOpenNgcCsv(fs.readFileSync(fixturePath, "utf8")), 4);
     sqlite.exec(seedSql);
 

@@ -272,8 +272,7 @@ polaris/
 │   │   ├── index.ts                  # Factoría por petición (sin singleton global)
 │   │   ├── schema.ts                 # Esquema con .$type<T>() en columnas JSON
 │   │   ├── queries.ts                # buildFilters(), columnas explícitas y paginación por cursor
-│   │   ├── openngc.ts                # Normalización y parser de OpenNGC
-│   │   └── fixtures/                 # Muestras de datos para tests y seeds
+│   │   └── openngc.ts                # Normalización y parser de OpenNGC
 │   ├── server/                       # Estricto servidor/Workers (import "server-only")
 │   │   ├── env.ts                    # Acceso tipado sobre CloudflareEnv
 │   │   ├── logger.ts                 # Logs estructurados en JSON
@@ -303,11 +302,17 @@ polaris/
 │   ├── workers/                      # WebWorker de navegador
 │   │   ├── protocol.ts               # Unión discriminada para mensajes postMessage
 │   │   └── image-prep.worker.ts      # OffscreenCanvas WebP/JPEG + lector FITS (bloques 2880 B)
-│   └── test/                         # Soporte compartido de Vitest
-│       ├── setup.ts                  # Setup para el proyecto Vitest "ui" (jsdom)
-│       ├── d1-sqlite.ts              # Adaptador SQLite en memoria para tests de D1
-│       ├── fixtures/
-│       └── mocks/
+├── tests/                            # Tests centralizados en espejo directo de src/ (alias @tests/*)
+│   ├── setup.ts                      # Setup para el proyecto Vitest "ui" (jsdom)
+│   ├── helpers/                      # Utilidades de test (p. ej. d1-sqlite.ts y d1-sqlite.test.ts)
+│   ├── mocks/                        # Dobles de prueba (r2-bucket.ts, server-only.ts, JWKS, etc.)
+│   ├── fixtures/                     # Muestras de datos para tests (openngc-sample.csv)
+│   ├── app/                          # Espejo de src/app/
+│   ├── components/                   # Espejo de src/components/
+│   ├── db/                           # Espejo de src/db/
+│   ├── hooks/                        # Espejo de src/hooks/ (proyecto Vitest "ui")
+│   ├── lib/                          # Espejo de src/lib/
+│   └── server/                       # Espejo de src/server/
 ├── components.json
 ├── next.config.ts
 ├── open-next.config.ts
@@ -355,7 +360,7 @@ polaris/
    - `src/workers/` define el contrato tipado con unión discriminada en `protocol.ts` y la lógica de navegador en `image-prep.worker.ts` (`OffscreenCanvas` para `thumb.webp`, `web.webp` y `solve.jpg`, más lectura por bloques de 2880 bytes de cabeceras FITS).
 7. **Framework, Next.js y estrategia de Vitest / Playwright**:
    - **`cacheComponents` permanece deshabilitado** en `next.config.ts` mientras `@opennextjs/cloudflare` no ofrezca soporte completo para ese modo.
-   - **Vitest v5** separa `test.projects` en `unit` (entorno `node`), `ui` (entorno `jsdom` con `src/test/setup.ts`) y, a partir de `COM-14`, `workflows` con `@cloudflare/vitest-pool-workers` en `workers/plate-solver/`.
+   - **Vitest v5** centraliza todos los tests en `tests/` en espejo directo de `src/` (alias `@tests/*`) y separa `test.projects` en `unit` (entorno `node` sobre `tests/**/*.test.ts` excluyendo hooks), `ui` (entorno `jsdom` con `tests/setup.ts` sobre `tests/**/*.test.tsx` y `tests/hooks/**/*.test.ts`) y, a partir de `COM-14`, `workflows` con `@cloudflare/vitest-pool-workers` en `workers/plate-solver/`.
    - **Playwright** (`playwright.config.ts` y `e2e/`) vive fuera de `src/` para aislar las pruebas end-to-end del código de aplicación.
 
 ---
@@ -381,11 +386,11 @@ polaris/
 | :--- | :--- | :--- | :--- | :--- |
 | `COM-5` | `Done` | `cloudflare`, `orca-linear` | Especificación arquitectónica y roadmap inicial | `docs/architecture.md`, `AGENTS.md`, `README.md` |
 | `COM-6` | `Done` | `wrangler`, `workers-best-practices`, `shadcn`, `tailwind-css-patterns`, `vitest` | Scaffolding inicial Next.js + OpenNext + Tailwind v4 + Vitest | `next.config.ts`, `open-next.config.ts`, `wrangler.jsonc`, `vitest.config.ts`, `src/app/layout.tsx`, `src/app/globals.css`, `src/app/api/health/route.ts` |
-| `COM-11` | `Done` | `drizzle`, `cloudflare` (ref `d1`), `zod`, `vitest`, `wrangler` | Adaptar `drizzle` a D1/SQLite | `drizzle/0000_init_polaris_schema.sql`, `src/db/`, `scripts/seed-openngc.ts`, `src/test/d1-sqlite.ts` |
+| `COM-11` | `Done` | `drizzle`, `cloudflare` (ref `d1`), `zod`, `vitest`, `wrangler` | Adaptar `drizzle` a D1/SQLite | `drizzle/0000_init_polaris_schema.sql`, `src/db/`, `scripts/seed-openngc.ts`, `tests/helpers/d1-sqlite.ts` |
 | `COM-8` | `Todo` | `cloudflare` (refs `r2`, `waf`, `bindings`), `workers-best-practices`, `wrangler`, `zod`, `vitest` | `cloudflare-deploy` (refs `r2`, `waf`), `nodejs-best-practices` (capas, errores y seguridad en fronteras) | `src/server/r2/bucket.ts`, `src/server/r2/presign.ts`, `src/server/r2/cdn-purge.ts`, `src/server/env.ts`, `src/server/errors.ts`, `src/lib/cdn.ts`, `src/lib/schemas/uploads.ts`, `docs/cloudflare-setup.md`, `wrangler.jsonc` |
 | `COM-9` | `Backlog` | `frontend-design`, `react-best-practices`, `tailwind-css-patterns`, `shadcn`, `accessibility` (`prefers-reduced-motion`, skip link, landmarks) | `web-perf`, `composition-patterns`, `vitest` | `src/app/(public)/layout.tsx`, `src/app/(public)/page.tsx`, `src/app/(public)/_components/`, `src/components/observatory/starfield-canvas.tsx` (`next/dynamic` `ssr: false`), `src/components/a11y/`, `src/components/layout/`, `src/hooks/use-reduced-motion.ts` |
 | `COM-10` | `Backlog` | `frontend-design`, `react-best-practices`, `composition-patterns` (named exports en frontera RSC), `shadcn`, `tailwind-css-patterns`, `drizzle`, `zod` | `accessibility` (controles clic/teclado alternativos al arrastre WCAG 2.2), `web-perf`, `seo`, `vitest` | `src/app/(public)/capturas/[slug]/page.tsx`, `src/app/(public)/capturas/[slug]/loading.tsx`, `src/app/(public)/capturas/[slug]/not-found.tsx`, `src/app/api/photos/`, `src/app/api/catalog/`, `src/server/data/`, `src/components/gallery/`, `src/components/viewer/`, `src/hooks/use-viewport-zoom.ts`, `src/lib/schemas/photos.ts`, `src/lib/schemas/catalog.ts` |
-| `COM-12` | `Backlog` | `workers-best-practices` (Web Crypto/JWKS, sin estado mutable global), `zod`, `vitest`, `wrangler` | `nodejs-best-practices` (checklist seguridad 401/403), `cloudflare` (docs Cloudflare Access) | `src/server/auth/` (`verifyAdminSession` con `React.cache()`, `requireAdmin()` en cada route/action), `src/app/admin/layout.tsx`, `src/test/mocks/` |
+| `COM-12` | `Backlog` | `workers-best-practices` (Web Crypto/JWKS, sin estado mutable global), `zod`, `vitest`, `wrangler` | `nodejs-best-practices` (checklist seguridad 401/403), `cloudflare` (docs Cloudflare Access) | `src/server/auth/` (`verifyAdminSession` con `React.cache()`, `requireAdmin()` en cada route/action), `src/app/admin/layout.tsx`, `tests/mocks/` |
 | `COM-13` | `Backlog` | `react-best-practices`, `composition-patterns`, `shadcn` (`FieldGroup`/`Field`), `zod`, `typescript-advanced-types` (unión discriminada `postMessage`), `vitest` | `tailwind-css-patterns`, `workers-best-practices`, `accessibility` | `src/app/admin/subir/page.tsx`, `src/app/api/admin/uploads/presign/route.ts`, `src/app/api/admin/photos/route.ts`, `src/components/admin/upload-studio.tsx` (`next/dynamic`), `src/hooks/use-image-prep-worker.ts`, `src/workers/protocol.ts`, `src/workers/image-prep.worker.ts`, `src/lib/astro/` (parsers puros EXIF/FITS/XISF), `src/lib/schemas/uploads.ts` |
 | `COM-14` | `Backlog` | `cloudflare` (refs `workflows`, `r2`, `d1`), `workers-best-practices`, `wrangler`, `drizzle`, `zod`, `vitest` | `cloudflare-deploy` (ref `workflows`), `typescript-advanced-types` | `workers/plate-solver/wrangler.jsonc`, `workers/plate-solver/src/index.ts`, `workers/plate-solver/src/plate-solve.test.ts` (Worker dedicado enlazado vía `workflows` con `script_name` por entorno en `wrangler.jsonc`), `src/server/astro/`, `src/app/api/admin/photos/[id]/plate-solve/route.ts`, `src/lib/schemas/plate-solve.ts` |
 | `COM-15` | `Backlog` | `shadcn`, `composition-patterns`, `react-best-practices`, `drizzle`, `zod`, `workers-best-practices` (promoción R2 + borrado idempotente + Purge Cache by Prefix), `vitest` | `tailwind-css-patterns`, `accessibility`, `cloudflare` | `src/app/admin/page.tsx`, `src/app/admin/loading.tsx`, `src/app/admin/error.tsx`, `src/app/admin/capturas/[id]/page.tsx`, `src/app/admin/equipo/page.tsx`, `src/app/api/admin/photos/`, `src/app/api/admin/equipment/`, `src/server/services/`, `src/server/actions/`, `src/server/data/`, `src/components/admin/`, `src/lib/schemas/photos.ts`, `src/lib/schemas/equipment.ts` |

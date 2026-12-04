@@ -35,7 +35,7 @@ reviews:
         Verifica permisos mínimos (permissions), versiones fijadas de acciones y que nunca se impriman secretos en logs.
     - path: "src/**"
       instructions: |
-        Este es un repositorio público que trabaja con TDD estricto. Prioriza seguridad (protección de rutas y endpoints de /admin para acceso único, cero secretos hardcodeados, validación de entradas y subidas a R2), corrección lógica, tipado TypeScript estricto y cobertura de tests co-localizados (*.test.ts/*.test.tsx) para nueva lógica, casos borde y regresiones.
+        Este es un repositorio público que trabaja con TDD estricto. Prioriza seguridad (protección de rutas y endpoints de /admin para acceso único, cero secretos hardcodeados, validación de entradas y subidas a R2), corrección lógica, tipado TypeScript estricto y cobertura de tests en tests/ siguiendo la estructura espejo de src/ (*.test.ts/*.test.tsx) para nueva lógica, casos borde y regresiones.
 
 chat:
   auto_reply: true

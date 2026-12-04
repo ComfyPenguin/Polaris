@@ -3,7 +3,7 @@ import { asc, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { createDb } from "@/db";
 import { equipmentProfiles, photos } from "@/db/schema";
-import { applyDrizzleMigrations, createInMemoryD1 } from "./d1-sqlite";
+import { applyDrizzleMigrations, createInMemoryD1 } from "@tests/helpers/d1-sqlite";
 
 function setupD1TestDb() {
   const { sqlite, d1 } = createInMemoryD1();
