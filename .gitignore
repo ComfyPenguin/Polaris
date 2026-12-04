@@ -47,6 +47,7 @@ playwright/.cache/
 playwright/.auth/
 test-results/
 blob-report/
+.jury/
 
 # Logs
 *.log
