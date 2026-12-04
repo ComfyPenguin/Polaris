@@ -7,7 +7,8 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
-      "server-only": path.resolve(__dirname, "./src/test/mocks/server-only.ts"),
+      "@tests": path.resolve(__dirname, "./tests"),
+      "server-only": path.resolve(__dirname, "./tests/mocks/server-only.ts"),
     },
   },
   test: {
@@ -23,7 +24,7 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       include: ["src/**/*.{ts,tsx}"],
-      exclude: ["src/**/*.test.{ts,tsx}", "src/**/*.test-d.ts", "src/test/**"],
+      exclude: ["src/**/*.d.ts"],
     },
     projects: [
       {
@@ -31,8 +32,8 @@ export default defineConfig({
         test: {
           name: "unit",
           environment: "node",
-          include: ["src/**/*.test.ts"],
-          exclude: [...configDefaults.exclude, "src/hooks/**/*.test.ts", "e2e/**"],
+          include: ["tests/**/*.test.ts"],
+          exclude: [...configDefaults.exclude, "tests/src/hooks/**/*.test.ts", "e2e/**"],
         },
       },
       {
@@ -40,8 +41,8 @@ export default defineConfig({
         test: {
           name: "ui",
           environment: "jsdom",
-          setupFiles: ["./src/test/setup.ts"],
-          include: ["src/**/*.test.tsx", "src/hooks/**/*.test.ts"],
+          setupFiles: ["./tests/setup.ts"],
+          include: ["tests/**/*.test.tsx", "tests/src/hooks/**/*.test.ts"],
           exclude: [...configDefaults.exclude, "e2e/**"],
         },
       },

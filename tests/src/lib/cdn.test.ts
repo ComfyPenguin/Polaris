@@ -8,7 +8,7 @@ import {
   getCanonicalVariantFilename,
   getPrivateStagingPrefix,
   getPublicPhotoPrefix,
-} from "./cdn";
+} from "@/lib/cdn";
 
 describe("CDN keys and URL utilities", () => {
   describe("getCanonicalVariantFilename", () => {

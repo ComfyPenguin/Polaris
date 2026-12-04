@@ -12,7 +12,7 @@ import {
   presignUploadRequestSchema,
   privateStagingKeySchema,
   publicPhotoKeySchema,
-} from "./uploads";
+} from "@/lib/schemas/uploads";
 
 const MIB = 1024 * 1024;
 

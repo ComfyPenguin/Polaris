@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { ObservatoryStatusCard } from "./observatory-status-card";
+import { ObservatoryStatusCard } from "@/components/observatory-status-card";
 
 describe("ObservatoryStatusCard", () => {
   it("renders the Spanish Polaris status shell and toggles telemetry details", () => {

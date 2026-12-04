@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { R2S3Config } from "@/server/env";
 import { AppError } from "@/server/errors";
-import { createPresignedUploadBatch, createPresignedUploadUrl, createR2S3Client } from "./presign";
+import {
+  createPresignedUploadBatch,
+  createPresignedUploadUrl,
+  createR2S3Client,
+} from "@/server/r2/presign";
 
 const MIB = 1024 * 1024;
 
