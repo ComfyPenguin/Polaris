@@ -302,17 +302,18 @@ polaris/
 │   ├── workers/                      # WebWorker de navegador
 │   │   ├── protocol.ts               # Unión discriminada para mensajes postMessage
 │   │   └── image-prep.worker.ts      # OffscreenCanvas WebP/JPEG + lector FITS (bloques 2880 B)
-├── tests/                            # Tests centralizados en espejo directo de src/ (alias @tests/*)
+├── tests/                            # Tests centralizados: infraestructura en raíz + espejo 1:1 en tests/src/ (alias @tests/*)
 │   ├── setup.ts                      # Setup para el proyecto Vitest "ui" (jsdom)
-│   ├── helpers/                      # Utilidades de test (p. ej. d1-sqlite.ts y d1-sqlite.test.ts)
+│   ├── helpers/                      # Utilidades de test fuera de src/ (d1-sqlite.ts y d1-sqlite.test.ts)
 │   ├── mocks/                        # Dobles de prueba (r2-bucket.ts, server-only.ts, JWKS, etc.)
 │   ├── fixtures/                     # Muestras de datos para tests (openngc-sample.csv)
-│   ├── app/                          # Espejo de src/app/
-│   ├── components/                   # Espejo de src/components/
-│   ├── db/                           # Espejo de src/db/
-│   ├── hooks/                        # Espejo de src/hooks/ (proyecto Vitest "ui")
-│   ├── lib/                          # Espejo de src/lib/
-│   └── server/                       # Espejo de src/server/
+│   └── src/                          # Espejo 1:1 de src/
+│       ├── app/                      # Espejo de src/app/
+│       ├── components/               # Espejo de src/components/
+│       ├── db/                       # Espejo de src/db/
+│       ├── hooks/                    # Espejo de src/hooks/ (proyecto Vitest "ui")
+│       ├── lib/                      # Espejo de src/lib/
+│       └── server/                   # Espejo de src/server/
 ├── components.json
 ├── next.config.ts
 ├── open-next.config.ts
@@ -360,7 +361,7 @@ polaris/
    - `src/workers/` define el contrato tipado con unión discriminada en `protocol.ts` y la lógica de navegador en `image-prep.worker.ts` (`OffscreenCanvas` para `thumb.webp`, `web.webp` y `solve.jpg`, más lectura por bloques de 2880 bytes de cabeceras FITS).
 7. **Framework, Next.js y estrategia de Vitest / Playwright**:
    - **`cacheComponents` permanece deshabilitado** en `next.config.ts` mientras `@opennextjs/cloudflare` no ofrezca soporte completo para ese modo.
-   - **Vitest v5** centraliza todos los tests en `tests/` en espejo directo de `src/` (alias `@tests/*`) y separa `test.projects` en `unit` (entorno `node` sobre `tests/**/*.test.ts` excluyendo hooks), `ui` (entorno `jsdom` con `tests/setup.ts` sobre `tests/**/*.test.tsx` y `tests/hooks/**/*.test.ts`) y, a partir de `COM-14`, `workflows` con `@cloudflare/vitest-pool-workers` en `workers/plate-solver/`.
+   - **Vitest v5** centraliza todos los tests en `tests/` (alias `@tests/*`), separando la infraestructura exclusiva de pruebas en raíz (`tests/setup.ts`, `tests/helpers/`, `tests/mocks/`, `tests/fixtures/`) del espejo 1:1 de `src/` en `tests/src/`, y divide `test.projects` en `unit` (entorno `node` sobre `tests/**/*.test.ts` excluyendo `tests/src/hooks/**`), `ui` (entorno `jsdom` con `tests/setup.ts` sobre `tests/**/*.test.tsx` y `tests/src/hooks/**/*.test.ts`) y, a partir de `COM-14`, `workflows` con `@cloudflare/vitest-pool-workers` en `workers/plate-solver/`.
    - **Playwright** (`playwright.config.ts` y `e2e/`) vive fuera de `src/` para aislar las pruebas end-to-end del código de aplicación.
 
 ---

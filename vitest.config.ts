@@ -33,7 +33,7 @@ export default defineConfig({
           name: "unit",
           environment: "node",
           include: ["tests/**/*.test.ts"],
-          exclude: [...configDefaults.exclude, "tests/hooks/**/*.test.ts", "e2e/**"],
+          exclude: [...configDefaults.exclude, "tests/src/hooks/**/*.test.ts", "e2e/**"],
         },
       },
       {
@@ -42,7 +42,7 @@ export default defineConfig({
           name: "ui",
           environment: "jsdom",
           setupFiles: ["./tests/setup.ts"],
-          include: ["tests/**/*.test.tsx", "tests/hooks/**/*.test.ts"],
+          include: ["tests/**/*.test.tsx", "tests/src/hooks/**/*.test.ts"],
           exclude: [...configDefaults.exclude, "e2e/**"],
         },
       },
