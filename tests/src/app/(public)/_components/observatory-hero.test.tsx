@@ -1,9 +1,14 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { LiveAnnouncerProvider } from "@/components/a11y/live-announcer";
 import { ObservatoryHero } from "@/app/(public)/_components/observatory-hero";
+import { LiveAnnouncerProvider } from "@/components/a11y/live-announcer";
 
 const mockUseReducedMotion = vi.fn(() => false);
+const mockSearchParams = vi.fn(() => new URLSearchParams());
+
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => mockSearchParams(),
+}));
 
 vi.mock("@/hooks/use-reduced-motion", () => ({
   useReducedMotion: () => mockUseReducedMotion(),
@@ -11,17 +16,25 @@ vi.mock("@/hooks/use-reduced-motion", () => ({
 
 vi.mock("@/components/observatory/starfield-canvas", () => ({
   StarfieldCanvas: (props: {
-    activeScene: string;
     introProgress: number;
+    isIntroActive: boolean;
+    scrollProgress: number;
+    blackHoleRequested: boolean;
+    modelSource?: string;
     paused: boolean;
     reducedMotion: boolean;
+    onSceneClick?: () => void;
   }) => (
     <div
       data-testid="mock-starfield-canvas"
-      data-scene={props.activeScene}
+      data-intro={String(props.introProgress)}
+      data-intro-active={String(props.isIntroActive)}
+      data-scroll-progress={String(props.scrollProgress)}
+      data-black-hole-requested={String(props.blackHoleRequested)}
+      data-model-source={String(props.modelSource)}
       data-paused={String(props.paused)}
       data-reduced={String(props.reducedMotion)}
-      data-intro={String(props.introProgress)}
+      onClick={props.onSceneClick}
     />
   ),
 }));
@@ -37,71 +50,87 @@ function renderHero() {
 describe("ObservatoryHero", () => {
   beforeEach(() => {
     mockUseReducedMotion.mockReturnValue(false);
-    sessionStorage.clear();
+    mockSearchParams.mockReturnValue(new URLSearchParams());
+    delete process.env.NEXT_PUBLIC_OBSERVATORY_MODEL_SOURCE;
   });
 
-  it("shows the Earth orbital intro initially and lets the user skip directly into the category explorer", async () => {
+  it("keeps Earth in orbit until entry and ignores scrolling", async () => {
     renderHero();
-
     const canvas = await screen.findByTestId("mock-starfield-canvas");
-    expect(canvas).toHaveAttribute("data-scene", "earth");
-
-    const skipIntroButton = screen.getByRole("button", { name: /Saltar intro/i });
-    fireEvent.click(skipIntroButton);
-
-    expect(canvas).toHaveAttribute("data-scene", "galaxias");
-    expect(screen.getByRole("heading", { level: 1, name: "Galaxias" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Explorar capturas/i })).toHaveAttribute(
-      "href",
-      "#telemetria",
-    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 65));
+    });
+    fireEvent.scroll(window);
+    expect(canvas).toHaveAttribute("data-intro", "0");
+    expect(screen.getByRole("button", { name: "Entrar al observatorio" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Ir a cielo profundo" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Entrar al observatorio" }));
+    await waitFor(() => expect(Number(canvas.dataset.intro)).toBeGreaterThan(0));
+    expect(Number(canvas.dataset.intro)).toBeLessThan(1);
   });
 
-  it("cycles cleanly through Planetaria, Galaxias, Nebulosas, and Cúmulos via side buttons and keyboard", async () => {
-    sessionStorage.setItem("polaris:intro-seen", "1");
-    renderHero();
-
-    const canvas = await screen.findByTestId("mock-starfield-canvas");
-    expect(canvas).toHaveAttribute("data-scene", "galaxias");
-
-    // Step forward via side orbital control to Nebulosas
-    fireEvent.click(screen.getByRole("button", { name: /Siguiente categoría: Nebulosas/i }));
-    expect(canvas).toHaveAttribute("data-scene", "nebulosas");
-    expect(screen.getByRole("heading", { level: 1, name: "Nebulosas" })).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent(/Nebulosas/i);
-
-    // Step forward via keyboard ArrowRight to Cúmulos
-    fireEvent.keyDown(screen.getByRole("region", { name: /Explorador orbital/i }), {
-      key: "ArrowRight",
-    });
-    expect(canvas).toHaveAttribute("data-scene", "cumulos");
-    expect(screen.getByRole("heading", { level: 1, name: "Cúmulos" })).toBeInTheDocument();
-
-    // Wrap forward via ArrowRight to Planetaria
-    fireEvent.keyDown(screen.getByRole("region", { name: /Explorador orbital/i }), {
-      key: "ArrowRight",
-    });
-    expect(canvas).toHaveAttribute("data-scene", "planetaria");
-    expect(screen.getByRole("heading", { level: 1, name: "Planetaria" })).toBeInTheDocument();
-    expect(screen.getByText("Planetas del Sistema Solar y Luna")).toBeInTheDocument();
-
-    // Wrap backward via side orbital control back to Cúmulos
-    fireEvent.click(screen.getByRole("button", { name: /Categoría anterior: Cúmulos/i }));
-    expect(canvas).toHaveAttribute("data-scene", "cumulos");
-  });
-
-  it("respects prefers-reduced-motion by skipping intro and pausing WebGL rotation automatically", async () => {
+  it("travels by button between Saturn and deep sky, with category photos at each stop", async () => {
     mockUseReducedMotion.mockReturnValue(true);
-    renderHero();
-
+    const first = renderHero();
     const canvas = await screen.findByTestId("mock-starfield-canvas");
-    expect(canvas).toHaveAttribute("data-scene", "galaxias");
-    expect(canvas).toHaveAttribute("data-reduced", "true");
-    expect(canvas).toHaveAttribute("data-paused", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Entrar al observatorio" }));
+    const planets = await screen.findByRole("button", { name: "Ver fotos de planetas" });
+    fireEvent.click(planets);
+    expect(screen.getByRole("status")).toHaveTextContent(/planet/i);
+    Object.defineProperty(window, "scrollY", { configurable: true, value: 1200 });
+    fireEvent.scroll(window);
+    expect(canvas).toHaveAttribute("data-scroll-progress", "0");
+    fireEvent.click(screen.getByRole("button", { name: "Ir a cielo profundo" }));
+    await waitFor(() => expect(canvas).toHaveAttribute("data-scroll-progress", "1"));
+    fireEvent.click(await screen.findByRole("button", { name: "Ver fotos de cielo profundo" }));
+    expect(canvas).toHaveAttribute("data-scroll-progress", "1");
+    expect(screen.getByRole("status")).toHaveTextContent(/cielo profundo/i);
+    fireEvent.click(screen.getByRole("button", { name: "Volver a Saturno" }));
+    await waitFor(() => expect(canvas).toHaveAttribute("data-scroll-progress", "0"));
+    expect(screen.getByRole("button", { name: "Ver fotos de planetas" })).toBeVisible();
+    expect(canvas).toHaveAttribute("data-scroll-progress", "0");
+    expect(
+      screen.queryByRole("button", {
+        name: /entrar al observatorio|repetir intro|volver a la tierra/i,
+      }),
+    ).toBeNull();
+    first.unmount();
+    renderHero();
+    expect(screen.getByRole("button", { name: "Entrar al observatorio" })).toBeVisible();
+  });
 
-    const pauseBtn = screen.getByRole("button", { name: /Reanudar escena/i });
-    expect(pauseBtn).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(pauseBtn);
-    expect(canvas).toHaveAttribute("data-paused", "false");
+  it("attributes Earth, Sun, and Saturn/Black Hole authors in the 3D credits popover", async () => {
+    renderHero();
+    await screen.findByTestId("mock-starfield-canvas");
+
+    const creditsButton = screen.getByRole("button", { name: /Créditos 3D/i });
+    expect(creditsButton).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.click(creditsButton);
+    expect(creditsButton).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("link", { name: "ADITYA 3D" })).toHaveAttribute(
+      "href",
+      "https://sketchfab.com/3d-models/earth-moon-8k-our-only-home-7d4d3a2df14c4b60a2b2e3546653f94a",
+    );
+    expect(screen.getByText(/SebastianSosnowski/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/Nestaeric/i).length).toBe(2);
+    expect(screen.getAllByText(/CC-BY-4\.0/i).length).toBeGreaterThan(0);
+
+    fireEvent.click(creditsButton);
+    expect(creditsButton).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("ignores legacy original model overrides", async () => {
+    mockSearchParams.mockReturnValue(new URLSearchParams("models=original"));
+    vi.stubEnv("NEXT_PUBLIC_OBSERVATORY_MODEL_SOURCE", "original");
+    try {
+      renderHero();
+      expect(await screen.findByTestId("mock-starfield-canvas")).not.toHaveAttribute(
+        "data-model-source",
+        "original",
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

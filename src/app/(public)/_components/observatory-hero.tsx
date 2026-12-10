@@ -1,241 +1,97 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type KeyboardEvent,
-} from "react";
+import { useEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
-import { ArrowDownRight, ChevronLeft, ChevronRight, Pause, Play, RotateCcw } from "lucide-react";
+import { ArrowLeft, ArrowRight, Pause, Play } from "lucide-react";
 import { useLiveAnnouncer } from "@/components/a11y/live-announcer";
 import { Button } from "@/components/ui/button";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import {
   type CelestialCategoryId,
-  DEFAULT_CATEGORY_ID,
   OBSERVATORY_CATEGORIES,
-  getAdjacentCategories,
-  wrapCategoryIndex,
 } from "@/lib/observatory/catalog-preview";
-import { computeEarthIntroProgress } from "@/lib/observatory/webgl-scenes";
 
-const INTRO_STORAGE_KEY = "polaris:intro-seen";
-const INTRO_DURATION_SECONDS = 2.6;
+const INTRO_DURATION_SECONDS = 5.4;
+const DEEP_SKY_DURATION_SECONDS = 2.8;
+type Stop = 0 | 1 | 2; // Earth, Saturn, deep sky
 
 const DynamicStarfieldCanvas = dynamic(
   () => import("@/components/observatory/starfield-canvas").then((mod) => mod.StarfieldCanvas),
-  {
-    ssr: false,
-    loading: () => (
-      <div
-        aria-hidden="true"
-        className="h-full w-full bg-[radial-gradient(ellipse_at_50%_72%,rgba(56,189,248,0.16),rgba(4,7,15,0.98)_74%)]"
-      />
-    ),
-  },
+  { ssr: false },
 );
 
-function CategoryGlyph({ id }: { readonly id: CelestialCategoryId }) {
-  switch (id) {
-    case "planetaria":
-      return (
-        <svg
-          viewBox="0 0 24 24"
-          className="size-5 shrink-0"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.4"
-          aria-hidden="true"
-        >
-          <circle cx="12" cy="12" r="4.5" />
-          <ellipse cx="12" cy="12" rx="10" ry="3.2" transform="rotate(-22 12 12)" />
-        </svg>
-      );
-    case "galaxias":
-      return (
-        <svg
-          viewBox="0 0 24 24"
-          className="size-5 shrink-0"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.4"
-          aria-hidden="true"
-        >
-          <circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none" />
-          <path
-            d="M12 12c2.5-2.5 6.5-2 8.2.8-1.4 3.5-5.6 5.2-9.5 4.2M12 12c-2.5 2.5-6.5 2-8.2-.8 1.4-3.5 5.6-5.2 9.5-4.2"
-            strokeLinecap="round"
-          />
-        </svg>
-      );
-    case "nebulosas":
-      return (
-        <svg
-          viewBox="0 0 24 24"
-          className="size-5 shrink-0"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.4"
-          aria-hidden="true"
-        >
-          <path
-            d="M5 14c1.5-4.5 5.5-7 9.5-5.5 2.8 1 4.8 3.8 4.2 6.5-.8 3.2-4.6 4.8-8.2 3.8"
-            strokeLinecap="round"
-          />
-          <circle cx="11.5" cy="12.5" r="1.3" fill="currentColor" stroke="none" />
-          <circle cx="14.5" cy="10.5" r="0.9" fill="currentColor" stroke="none" />
-        </svg>
-      );
-    case "cumulos":
-      return (
-        <svg viewBox="0 0 24 24" className="size-5 shrink-0" fill="currentColor" aria-hidden="true">
-          <circle cx="12" cy="12" r="1.8" />
-          <circle cx="8.5" cy="9.5" r="1.1" opacity="0.85" />
-          <circle cx="15.5" cy="10" r="1" opacity="0.85" />
-          <circle cx="9.5" cy="15.5" r="1" opacity="0.75" />
-          <circle cx="15" cy="15" r="1.2" opacity="0.8" />
-          <circle cx="12" cy="6.5" r="0.8" opacity="0.6" />
-          <circle cx="6.5" cy="13" r="0.8" opacity="0.6" />
-          <circle cx="17.5" cy="13.5" r="0.8" opacity="0.6" />
-        </svg>
-      );
-  }
+function clamp01(value: number): number {
+  return Math.max(0, Math.min(1, value));
 }
 
-function subscribeIntroStorage(callback: () => void): () => void {
-  if (typeof window === "undefined") return () => {};
-  window.addEventListener("storage", callback);
-  window.addEventListener("polaris:intro-seen-change", callback);
-  return () => {
-    window.removeEventListener("storage", callback);
-    window.removeEventListener("polaris:intro-seen-change", callback);
-  };
-}
-
-function readIntroSeenFromStorage(): boolean {
-  if (typeof window === "undefined") return false;
-  try {
-    return window.sessionStorage.getItem(INTRO_STORAGE_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
-function readIntroSeenServer(): boolean {
-  return false;
-}
-
-function saveIntroSeenToStorage(): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.sessionStorage.setItem(INTRO_STORAGE_KEY, "1");
-    window.dispatchEvent(new Event("polaris:intro-seen-change"));
-  } catch {
-    // Ignore restricted storage contexts
-  }
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = clamp01((x - edge0) / (edge1 - edge0));
+  return t * t * (3 - 2 * t);
 }
 
 /**
- * Interactive Spanish observatory hero combining the Earth orbital pull-back intro
- * with a 3D WebGL orbital category explorer (Planetaria, Galaxias, Nebulosas, Cúmulos).
+ * Interactive Spanish observatory hero driving the continuous WebGL voyage:
+ * Earth orbit -> interstellar starfield flight -> Saturn (Planetario) -> Black Hole (Cielo profundo).
  */
 export function ObservatoryHero() {
   const reducedMotion = useReducedMotion();
   const { announce } = useLiveAnnouncer();
 
-  const [activeCategoryId, setActiveCategoryId] =
-    useState<CelestialCategoryId>(DEFAULT_CATEGORY_ID);
-  const introSeenInStorage = useSyncExternalStore(
-    subscribeIntroStorage,
-    readIntroSeenFromStorage,
-    readIntroSeenServer,
-  );
-  const [localIntroDismissed, setLocalIntroDismissed] = useState(false);
-  const [isReplayingIntro, setIsReplayingIntro] = useState(false);
-  const [introProgress, setIntroProgress] = useState(0);
-  const introProgressRef = useRef(0);
+  const [destination, setDestination] = useState<Stop>(0);
+  const [progress, setProgress] = useState(0);
+  const progressRef = useRef(0);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const [blackHoleRequested, setBlackHoleRequested] = useState(false);
   const [pauseOverride, setPauseOverride] = useState<boolean | null>(null);
-
-  const isIntroActive =
-    !reducedMotion && (isReplayingIntro || (!introSeenInStorage && !localIntroDismissed));
+  const [exploreNoticeCategoryId, setExploreNoticeCategoryId] =
+    useState<CelestialCategoryId | null>(null);
+  const [showCredits, setShowCredits] = useState(false);
+  const isTraveling = progress !== destination;
+  const introProgress = Math.min(progress, 1);
+  const scrollProgress = Math.max(0, progress - 1);
+  const isIntroActive = progress < 1;
+  const isDeepSky = scrollProgress >= 0.5;
+  const current = isDeepSky ? OBSERVATORY_CATEGORIES[1]! : OBSERVATORY_CATEGORIES[0]!;
   const effectivePaused = pauseOverride ?? reducedMotion;
 
-  const completeIntroState = useCallback(() => {
-    saveIntroSeenToStorage();
-    setLocalIntroDismissed(true);
-    setIsReplayingIntro(false);
-    introProgressRef.current = 1;
-    setIntroProgress(1);
-  }, []);
-
-  const dismissIntro = useCallback(() => {
-    completeIntroState();
-    announce("Explorador orbital listo: categoría activa Galaxias.");
-  }, [announce, completeIntroState]);
+  useEffect(() => {
+    const from = progressRef.current;
+    if (from === destination) return;
+    const duration = reducedMotion
+      ? 180
+      : 1000 * (from < 1 ? INTRO_DURATION_SECONDS : DEEP_SKY_DURATION_SECONDS);
+    const started = performance.now();
+    let frame = 0;
+    const tick = (now: number) => {
+      const elapsed = clamp01((now - started) / duration);
+      const next = elapsed === 1 ? destination : from + (destination - from) * elapsed;
+      progressRef.current = next;
+      setProgress(next);
+      if (elapsed < 1) frame = requestAnimationFrame(tick);
+      else announce(destination === 2 ? "Cielo profundo" : "Planetario");
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [announce, destination, reducedMotion]);
 
   useEffect(() => {
-    if (!isIntroActive || effectivePaused) return;
+    if (destination !== 0 && !isTraveling) headingRef.current?.focus({ preventScroll: true });
+  }, [destination, isTraveling]);
 
-    let rafId = 0;
-    const startTime = performance.now() - introProgressRef.current * INTRO_DURATION_SECONDS * 1000;
+  function travelTo(next: Stop) {
+    if (isTraveling) return;
+    setExploreNoticeCategoryId(null);
+    if (next === 2) setBlackHoleRequested(true);
+    setDestination(next);
+  }
 
-    const tick = (now: number) => {
-      const elapsed = (now - startTime) * 0.001;
-      const nextProgress = computeEarthIntroProgress(elapsed, INTRO_DURATION_SECONDS);
-      introProgressRef.current = nextProgress;
-      setIntroProgress(nextProgress);
-      if (elapsed >= INTRO_DURATION_SECONDS) {
-        completeIntroState();
-        announce("Explorador orbital listo: categoría activa Galaxias.");
-        return;
-      }
-      rafId = window.requestAnimationFrame(tick);
-    };
-
-    rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
-  }, [announce, completeIntroState, effectivePaused, isIntroActive]);
-
-  const { previous, current, next, currentIndex } = getAdjacentCategories(activeCategoryId);
-
-  const selectCategory = useCallback(
-    (nextId: CelestialCategoryId) => {
-      const target =
-        OBSERVATORY_CATEGORIES.find((item) => item.id === nextId) ?? OBSERVATORY_CATEGORIES[1]!;
-      setActiveCategoryId(target.id);
-      announce(`Categoría activa: ${target.title}. ${target.subtitle}`);
-    },
-    [announce],
-  );
-
-  const stepCategory = useCallback(
-    (delta: number) => {
-      const nextIdx = wrapCategoryIndex(currentIndex + delta, OBSERVATORY_CATEGORIES.length);
-      const target = OBSERVATORY_CATEGORIES[nextIdx]!;
-      selectCategory(target.id);
-    },
-    [currentIndex, selectCategory],
-  );
-
-  const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (isIntroActive && event.key === "Escape") {
-      event.preventDefault();
-      dismissIntro();
-      return;
-    }
-
-    if (!isIntroActive && event.key === "ArrowRight") {
-      event.preventDefault();
-      stepCategory(1);
-    } else if (!isIntroActive && event.key === "ArrowLeft") {
-      event.preventDefault();
-      stepCategory(-1);
-    }
-  };
+  const photoCategory = isDeepSky ? "cielo profundo" : "planetas";
+  const photoNotice = `La galería de ${photoCategory} estará disponible próximamente.`;
+  function handleExploreCategory() {
+    setExploreNoticeCategoryId(current.id);
+    announce(photoNotice);
+  }
 
   const togglePause = () => {
     const nextPaused = !effectivePaused;
@@ -243,14 +99,25 @@ export function ObservatoryHero() {
     announce(nextPaused ? "Rotación WebGL en pausa" : "Rotación WebGL reanudada");
   };
 
-  const replayIntro = () => {
-    setPauseOverride(false);
-    introProgressRef.current = 0;
-    setIntroProgress(0);
-    setLocalIntroDismissed(false);
-    setIsReplayingIntro(true);
-    announce("Reproduciendo secuencia orbital desde la Tierra");
-  };
+  const introPhaseLabel =
+    introProgress < 0.34
+      ? "ÓRBITA BAJA · LIMBO TERRESTRE"
+      : introProgress < 0.72
+        ? "TRÁNSITO INTERESTELAR · SALTO LUMÍNICO"
+        : "APROXIMACIÓN ORBITAL · SATURNO";
+
+  const introTelemetryLabel =
+    introProgress < 0.34
+      ? "SECUENCIA DE ENTRADA · PULSO ORBITAL"
+      : introProgress < 0.72
+        ? "VELOCIDAD RELATIVISTA · SISTEMA EXTERIOR"
+        : "RA 23h 14m · DEC -06° 42′ · PLANETARIO";
+
+  const isPeakIntroWarp = !reducedMotion && introProgress > 0.32 && introProgress < 0.92;
+  const scrollCopyOpacity =
+    scrollProgress < 0.5
+      ? 1 - smoothstep(0.18, 0.36, scrollProgress)
+      : smoothstep(0.64, 0.82, scrollProgress);
 
   const transition = reducedMotion
     ? { duration: 0 }
@@ -261,186 +128,232 @@ export function ObservatoryHero() {
       id="explorador"
       role="region"
       aria-label="Explorador orbital de categorías celestes"
-      tabIndex={0}
-      onKeyDown={handleKeyDown}
-      className="bg-background relative min-h-[600px] overflow-hidden outline-none sm:min-h-[680px]"
+      className="relative bg-black"
     >
-      {/* Shared 3D WebGL backdrop */}
-      <div className="absolute inset-0">
-        <DynamicStarfieldCanvas
-          activeScene={isIntroActive ? "earth" : activeCategoryId}
-          introProgress={introProgress}
-          paused={effectivePaused}
-          reducedMotion={reducedMotion}
-        />
-      </div>
-
-      {/* Atmospheric vignette ensuring text contrast without muddying the 3D scene */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_34%,rgba(4,7,15,0.28)_0%,rgba(4,7,15,0.72)_72%,rgba(4,7,15,0.92)_100%)]"
-      />
-
-      <div className="pointer-events-none relative z-10 mx-auto flex min-h-[600px] max-w-7xl flex-col justify-between px-4 pt-6 pb-8 sm:min-h-[680px] sm:px-8 sm:pt-8">
-        {/* Top observatory HUD strip */}
-        <div className="text-muted-foreground type-telemetry flex flex-wrap items-center justify-between gap-3 text-[11px] tracking-[0.14em] uppercase">
-          <span>{isIntroActive ? "ÓRBITA BAJA · LIMBO TERRESTRE" : current.targetSample}</span>
-          <span>
-            {isIntroActive
-              ? "SECUENCIA DE ENTRADA · PULSO ORBITAL"
-              : `RA ${current.ra} · DEC ${current.dec} · FOV ${current.fov}`}
-          </span>
+      <div className="relative h-dvh min-h-[600px] overflow-hidden">
+        {/* Shared 3D WebGL stage */}
+        <div className="absolute inset-0">
+          <DynamicStarfieldCanvas
+            introProgress={introProgress}
+            isIntroActive={isIntroActive}
+            scrollProgress={scrollProgress}
+            blackHoleRequested={blackHoleRequested}
+            paused={effectivePaused}
+            reducedMotion={reducedMotion}
+            onSceneClick={isIntroActive || isTraveling ? undefined : handleExploreCategory}
+          />
         </div>
 
-        {/* Central stage: either Earth intro pull-back copy or active category showcase */}
-        {isIntroActive ? (
-          <div className="mx-auto flex max-w-2xl flex-col items-center py-12 text-center">
-            <h1 className="font-display text-foreground type-display text-3xl font-semibold sm:text-5xl">
-              Del observatorio terrestre al cielo profundo
-            </h1>
-            <p className="text-secondary-foreground/90 type-body mt-4 max-w-xl text-sm sm:text-base">
-              Iniciando secuencia orbital sobre el terminador atmosférico antes de abrir el catálogo
-              interactivo en 3D.
-            </p>
-            <div className="pointer-events-auto mt-7 flex items-center gap-3">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={dismissIntro}
-                className="border-primary/45 bg-background/70 hover:bg-accent text-foreground backdrop-blur-md"
-              >
-                Saltar intro
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <div className="relative my-auto grid grid-cols-1 items-center gap-6 py-4 md:grid-cols-[1fr_minmax(0,36rem)_1fr]">
-            {/* Left orbital category control */}
-            <div className="pointer-events-auto hidden justify-start md:flex">
-              <button
-                type="button"
-                onClick={() => stepCategory(-1)}
-                aria-label={`Categoría anterior: ${previous.title}`}
-                className="border-border/70 bg-background/60 text-muted-foreground hover:border-primary/60 hover:text-foreground inline-flex min-h-11 items-center gap-2.5 rounded-full border px-4 py-2 text-xs font-medium tracking-[0.12em] uppercase backdrop-blur-md transition-colors duration-150"
-              >
-                <ChevronLeft className="size-4" aria-hidden="true" />
-                <CategoryGlyph id={previous.id} />
-                <span>{previous.title}</span>
-              </button>
-            </div>
+        {/* Subtle editorial scrim keeping left/right typography crisp without washing black space */}
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-0 ${isIntroActive ? "bg-[linear-gradient(90deg,rgba(0,0,0,0.55),transparent_65%)]" : "bg-[radial-gradient(ellipse_at_50%_55%,rgba(0,0,0,0.04)_0%,rgba(0,0,0,0.34)_68%,rgba(0,0,0,0.72)_100%)]"}`}
+        />
 
-            {/* Protagonist active category copy positioned above the lower-half 3D horizon */}
-            <div className="pointer-events-none flex flex-col items-center text-center md:-mt-24">
+        <div className="pointer-events-none relative z-10 mx-auto flex h-full max-w-7xl flex-col justify-between px-4 pt-20 pb-6 sm:px-8 sm:pt-24 sm:pb-8">
+          {/* Top observatory HUD strip */}
+          <div className="text-muted-foreground type-telemetry flex flex-wrap items-center justify-between gap-3 text-[11px] tracking-[0.14em] uppercase">
+            <span>{isIntroActive ? introPhaseLabel : current.targetSample}</span>
+            <span>
+              {isIntroActive
+                ? introTelemetryLabel
+                : `RA ${current.ra} · DEC ${current.dec} · FOV ${current.fov} · ${current.optics}`}
+            </span>
+          </div>
+
+          {/* Asymmetric off-center editorial copy kept clear of Earth, Saturn, Black Hole, and Sun */}
+          {isIntroActive ? (
+            <div className="mt-24 mb-auto flex max-w-md flex-col items-start text-left sm:mt-20 md:my-auto md:pt-12">
+              <div
+                className={`flex flex-col items-start transition-opacity duration-500 ${
+                  isPeakIntroWarp ? "pointer-events-none opacity-0" : "opacity-100"
+                }`}
+              >
+                <h1 className="font-display text-foreground type-display text-3xl font-semibold sm:text-5xl">
+                  Del observatorio terrestre al cielo profundo
+                </h1>
+                <p className="text-secondary-foreground/90 type-body mt-4 max-w-sm text-sm sm:text-base">
+                  El viaje al observatorio comienza en la órbita terrestre.
+                </p>
+              </div>
+              <div className="pointer-events-auto mt-6 flex items-center gap-3">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={isTraveling}
+                  onClick={() => travelTo(1)}
+                  className="border-primary/45 bg-background/70 hover:bg-accent text-foreground backdrop-blur-md"
+                >
+                  {isTraveling ? "En tránsito a Saturno…" : "Entrar al observatorio"}
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div
+              style={{ opacity: scrollCopyOpacity }}
+              className={`mt-24 mb-auto flex max-w-md flex-col items-start text-left transition-opacity duration-200 sm:mt-20 md:my-auto ${
+                isDeepSky ? "md:ml-auto md:items-end md:text-right" : "md:pt-14"
+              }`}
+            >
               <motion.div
                 key={current.id}
                 initial={reducedMotion ? false : { opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={transition}
-                className="flex flex-col items-center"
+                className={`flex flex-col items-start ${isDeepSky ? "md:items-end" : ""}`}
               >
-                <h1 className="font-display text-foreground type-display text-4xl font-semibold uppercase sm:text-6xl">
+                <h1
+                  ref={headingRef}
+                  tabIndex={-1}
+                  className="font-display text-foreground type-display text-4xl font-semibold uppercase outline-none sm:text-5xl"
+                >
                   {current.title}
                 </h1>
-                <p className="text-primary mt-2 text-sm font-medium tracking-wide sm:text-base">
+                <p className="text-primary/90 mt-1.5 text-sm font-medium tracking-wide">
                   {current.subtitle}
-                </p>
-                <p className="text-secondary-foreground/85 type-body mt-3 max-w-lg text-sm">
-                  {current.description}
                 </p>
               </motion.div>
 
-              <div className="pointer-events-auto mt-6 flex flex-wrap items-center justify-center gap-3">
-                <a
-                  href="#telemetria"
+              <div className="pointer-events-auto mt-5 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  disabled={isTraveling}
+                  onClick={handleExploreCategory}
                   className="bg-primary text-primary-foreground hover:bg-primary/90 inline-flex min-h-11 items-center gap-2 rounded-full px-6 py-2.5 text-sm font-semibold shadow-sm transition-colors duration-150"
                 >
-                  <span>Explorar capturas</span>
-                  <ArrowDownRight className="size-4" aria-hidden="true" />
-                </a>
-                <span className="border-border/70 bg-background/60 text-muted-foreground type-telemetry inline-flex min-h-11 items-center rounded-full border px-4 py-2 text-xs backdrop-blur-md">
-                  {current.optics}
-                </span>
+                  <span>{`Ver fotos de ${photoCategory}`}</span>
+                  <ArrowRight className="size-4" aria-hidden="true" />
+                </button>
               </div>
-            </div>
 
-            {/* Right orbital category control */}
-            <div className="pointer-events-auto hidden justify-end md:flex">
+              {exploreNoticeCategoryId === current.id && (
+                <p className="border-border/70 bg-background/75 text-secondary-foreground/90 type-telemetry mt-3 rounded-full border px-4 py-1.5 text-xs backdrop-blur-md">
+                  {photoNotice}
+                </p>
+              )}
+            </div>
+          )}
+
+          <div className="pointer-events-auto flex flex-wrap-reverse items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => stepCategory(1)}
-                aria-label={`Siguiente categoría: ${next.title}`}
-                className="border-border/70 bg-background/60 text-muted-foreground hover:border-primary/60 hover:text-foreground inline-flex min-h-11 items-center gap-2.5 rounded-full border px-4 py-2 text-xs font-medium tracking-[0.12em] uppercase backdrop-blur-md transition-colors duration-150"
+                aria-pressed={effectivePaused}
+                onClick={togglePause}
+                className="border-border/70 bg-background/65 text-muted-foreground hover:text-foreground inline-flex min-h-10 items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium backdrop-blur-md transition-colors duration-150"
               >
-                <span>{next.title}</span>
-                <CategoryGlyph id={next.id} />
-                <ChevronRight className="size-4" aria-hidden="true" />
+                {effectivePaused ? (
+                  <>
+                    <Play className="size-3.5" aria-hidden="true" />
+                    <span>Reanudar escena</span>
+                  </>
+                ) : (
+                  <>
+                    <Pause className="size-3.5" aria-hidden="true" />
+                    <span>Pausar escena</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                aria-expanded={showCredits}
+                aria-controls="observatory-model-credits"
+                onClick={() => setShowCredits((prev) => !prev)}
+                className="border-border/70 bg-background/65 text-muted-foreground hover:text-foreground inline-flex min-h-10 items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium backdrop-blur-md transition-colors duration-150"
+              >
+                <span>Créditos 3D</span>
               </button>
             </div>
-          </div>
-        )}
-
-        {/* Bottom orbital selector bar and accessibility motion controls */}
-        <div className="pointer-events-auto flex flex-col items-center justify-between gap-4 sm:flex-row">
-          <div
-            role="group"
-            aria-label="Selector de categorías astronómicas"
-            className="flex flex-wrap items-center justify-center gap-2"
-          >
-            {OBSERVATORY_CATEGORIES.map((category) => {
-              const isSelected = !isIntroActive && category.id === activeCategoryId;
-              return (
-                <button
-                  key={category.id}
-                  type="button"
-                  aria-pressed={isSelected}
-                  onClick={() => {
-                    if (isIntroActive) {
-                      completeIntroState();
-                    }
-                    selectCategory(category.id);
-                  }}
-                  className={`inline-flex min-h-10 items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors duration-150 ${
-                    isSelected
-                      ? "border-primary bg-primary text-primary-foreground"
-                      : "border-border/70 bg-background/65 text-secondary-foreground hover:border-primary/50 hover:text-foreground backdrop-blur-md"
-                  }`}
-                >
-                  <CategoryGlyph id={category.id} />
-                  <span>{category.title}</span>
-                </button>
-              );
-            })}
+            {!isIntroActive && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isTraveling}
+                onClick={() => travelTo(isDeepSky ? 1 : 2)}
+                className="bg-background/75 ml-auto backdrop-blur-md"
+              >
+                {isDeepSky && <ArrowLeft aria-hidden="true" />}
+                {isTraveling
+                  ? "En tránsito…"
+                  : isDeepSky
+                    ? "Volver a Saturno"
+                    : "Ir a cielo profundo"}
+                {!isDeepSky && <ArrowRight aria-hidden="true" />}
+              </Button>
+            )}
           </div>
 
-          <div className="flex flex-wrap items-center justify-center gap-2">
-            <button
-              type="button"
-              aria-pressed={effectivePaused}
-              onClick={togglePause}
-              className="border-border/70 bg-background/65 text-muted-foreground hover:text-foreground inline-flex min-h-10 items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium backdrop-blur-md transition-colors duration-150"
+          {showCredits && (
+            <aside
+              id="observatory-model-credits"
+              aria-label="Atribución de modelos 3D"
+              className="border-border/80 bg-background/90 text-secondary-foreground pointer-events-auto absolute right-4 bottom-20 z-30 w-80 max-w-[calc(100vw-2rem)] rounded-xl border p-4 text-xs shadow-lg backdrop-blur-xl sm:right-8 sm:bottom-24"
             >
-              {effectivePaused ? (
-                <>
-                  <Play className="size-3.5" aria-hidden="true" />
-                  <span>Reanudar escena</span>
-                </>
-              ) : (
-                <>
-                  <Pause className="size-3.5" aria-hidden="true" />
-                  <span>Pausar escena</span>
-                </>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={replayIntro}
-              className="border-border/70 bg-background/65 text-muted-foreground hover:text-foreground inline-flex min-h-10 items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium backdrop-blur-md transition-colors duration-150"
-            >
-              <RotateCcw className="size-3.5" aria-hidden="true" />
-              <span>Repetir intro</span>
-            </button>
-          </div>
+              <p className="text-foreground font-medium">Modelos 3D bajo licencia CC-BY-4.0</p>
+              <ul className="text-muted-foreground mt-2.5 space-y-1.5">
+                <li>
+                  Tierra y Luna (versión optimizada):{" "}
+                  <a
+                    href="https://sketchfab.com/3d-models/earth-moon-8k-our-only-home-7d4d3a2df14c4b60a2b2e3546653f94a"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-primary underline-offset-4 hover:underline"
+                  >
+                    ADITYA 3D
+                  </a>{" "}
+                  (CC-BY-4.0)
+                </li>
+                <li>
+                  Luces nocturnas:{" "}
+                  <a
+                    href="https://science.nasa.gov/earth/earth-observatory/earth-at-night/maps/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-primary underline-offset-4 hover:underline"
+                  >
+                    NASA · Black Marble 2016
+                  </a>
+                </li>
+                <li>
+                  Sol:{" "}
+                  <a
+                    href="https://sketchfab.com/3d-models/sun-9ef1c68fbb944147bcfcc891d3912645"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-primary underline-offset-4 hover:underline"
+                  >
+                    SebastianSosnowski
+                  </a>{" "}
+                  (CC-BY-4.0)
+                </li>
+                <li>
+                  Saturno:{" "}
+                  <a
+                    href="https://sketchfab.com/3d-models/saturn-c09a1970148c43ad99db134a9d6d00b5"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-primary underline-offset-4 hover:underline"
+                  >
+                    Nestaeric
+                  </a>{" "}
+                  (CC-BY-4.0)
+                </li>
+                <li>
+                  Agujero negro:{" "}
+                  <a
+                    href="https://sketchfab.com/3d-models/black-hole-e410da98b1e5445eae2acafaaa53587d"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-primary underline-offset-4 hover:underline"
+                  >
+                    Nestaeric
+                  </a>{" "}
+                  (CC-BY-4.0)
+                </li>
+              </ul>
+            </aside>
+          )}
         </div>
       </div>
     </section>

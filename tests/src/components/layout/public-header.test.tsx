@@ -14,7 +14,6 @@ describe("PublicHeader", () => {
     expect(homeLink).toHaveAttribute("href", "/");
 
     expect(screen.getByRole("link", { name: "Explorador" })).toHaveAttribute("href", "#explorador");
-    expect(screen.getByRole("link", { name: "Telemetría" })).toHaveAttribute("href", "#telemetria");
-    expect(screen.getByRole("link", { name: "Equipo" })).toHaveAttribute("href", "#equipo");
+    expect(screen.queryByRole("link", { name: /Telemetría|Equipo/i })).toBeNull();
   });
 });

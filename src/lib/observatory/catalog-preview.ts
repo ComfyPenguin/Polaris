@@ -1,7 +1,8 @@
-export type CelestialCategoryId = "planetaria" | "galaxias" | "nebulosas" | "cumulos";
+export type CelestialCategoryId = "planetaria" | "cielo-profundo";
 
 export interface ObservatoryCategory {
   readonly id: CelestialCategoryId;
+  readonly scene: "planetaria" | "black-hole" | "galaxias";
   readonly title: string;
   readonly subtitle: string;
   readonly description: string;
@@ -20,60 +21,36 @@ export interface ObservatoryEquipmentSpec {
   readonly spec: string;
 }
 
-export const DEFAULT_CATEGORY_ID: CelestialCategoryId = "galaxias";
+export const DEFAULT_CATEGORY_ID: CelestialCategoryId = "planetaria";
 
 export const OBSERVATORY_CATEGORIES: readonly ObservatoryCategory[] = [
   {
     id: "planetaria",
-    title: "Planetaria",
-    subtitle: "Planetas del Sistema Solar y Luna",
+    scene: "planetaria",
+    title: "Planetario",
+    subtitle: "Planetas, Luna, eclipses y eventos celestes",
     description:
-      "Mosaicos lunares de alta resolución y capturas planetarias obtenidas por apilado de vídeo con óptica de larga focal.",
+      "Planetas del Sistema Solar, mosaicos lunares, eclipses y fenómenos celestes capturados a larga focal.",
     ra: "23h 14m",
     dec: "-06° 42′",
     fov: "0° 28′",
     optics: "SC 203 mm · f/20 Barlow 2x",
-    targetSample: "Saturno y mar lunar Mare Imbrium",
+    targetSample: "Saturno, Luna y eclipses",
     featuredObjectCount: 14,
   },
   {
-    id: "galaxias",
-    title: "Galaxias",
-    subtitle: "Espirales, elípticas y brazos H-II",
+    id: "cielo-profundo",
+    scene: "black-hole",
+    title: "Cielo profundo",
+    subtitle: "Agujeros negros, galaxias, nebulosas y cúmulos",
     description:
-      "Largas exposiciones en cielo profundo sobre galaxias del catálogo Messier y NGC, revelando líneas de polvo y núcleos activos.",
-    ra: "13h 29m",
-    dec: "+47° 11′",
-    fov: "1° 48′",
+      "Largas exposiciones más allá del Sistema Solar: agujeros negros supermasivos, galaxias espirales, nebulosas de emisión y cúmulos del catálogo Messier y NGC.",
+    ra: "12h 30m",
+    dec: "+12° 23′",
+    fov: "0° 08′",
     optics: "Refractor APO 80 mm · f/4.8",
-    targetSample: "M51 · Galaxia del Remolino",
+    targetSample: "M87* · Horizonte de sucesos",
     featuredObjectCount: 18,
-  },
-  {
-    id: "nebulosas",
-    title: "Nebulosas",
-    subtitle: "Emisión Hα, reflexión y remanentes",
-    description:
-      "Nubes moleculares e hidrógeno ionizado capturados en banda estrecha dual Hα/O-III y banda ancha RGB.",
-    ra: "05h 35m",
-    dec: "-05° 23′",
-    fov: "2° 36′",
-    optics: "Refractor APO 72 mm · Dualband 7 nm",
-    targetSample: "M42 · Gran Nebulosa de Orión",
-    featuredObjectCount: 22,
-  },
-  {
-    id: "cumulos",
-    title: "Cúmulos",
-    subtitle: "Cúmulos globulares y abiertos",
-    description:
-      "Enjambres estelares con contraste espectral entre gigantes rojas, estrellas jóvenes azules y núcleos densos.",
-    ra: "16h 41m",
-    dec: "+36° 27′",
-    fov: "1° 12′",
-    optics: "Newton 150 mm · f/4 Corrector",
-    targetSample: "M13 · Gran Cúmulo de Hércules",
-    featuredObjectCount: 11,
   },
 ] as const;
 
@@ -113,7 +90,7 @@ export function wrapCategoryIndex(index: number, total = OBSERVATORY_CATEGORIES.
 }
 
 /**
- * Resolves a category by slug id, defaulting safely to `galaxias`.
+ * Resolves a category by slug id, defaulting safely to `planetaria`.
  */
 export function getCategoryById(id: string): ObservatoryCategory {
   return (
@@ -134,7 +111,7 @@ export function getAdjacentCategories(activeId: CelestialCategoryId): {
 } {
   const total = OBSERVATORY_CATEGORIES.length;
   const foundIndex = OBSERVATORY_CATEGORIES.findIndex((category) => category.id === activeId);
-  const currentIndex = foundIndex >= 0 ? foundIndex : 1;
+  const currentIndex = foundIndex >= 0 ? foundIndex : 0;
 
   const previous = OBSERVATORY_CATEGORIES[wrapCategoryIndex(currentIndex - 1, total)]!;
   const current = OBSERVATORY_CATEGORIES[currentIndex]!;
@@ -169,4 +146,14 @@ export function formatSiderealAngle(date: Date): string {
   const wholeHours = Math.floor(gmstHours);
   const wholeMinutes = Math.floor((gmstHours - wholeHours) * 60);
   return `LST ${padTwo(wholeHours)}h ${padTwo(wholeMinutes)}m`;
+}
+
+/**
+ * Normalizes a WheelEvent delta into CSS pixel equivalents across dominant axis and deltaMode.
+ */
+export function normalizeWheelDelta(deltaX: number, deltaY: number, deltaMode: number): number {
+  const dominant = Math.abs(deltaY) >= Math.abs(deltaX) ? deltaY : deltaX;
+  if (deltaMode === 1) return dominant * 32;
+  if (deltaMode === 2) return dominant * 400;
+  return dominant;
 }

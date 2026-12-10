@@ -1,7 +1,44 @@
-import type { CelestialCategoryId } from "./catalog-preview";
-
 export type SceneQuality = "high" | "mobile";
-export type WebglSceneKind = "earth" | CelestialCategoryId;
+export type WebglSceneKind =
+  "earth" | "planetaria" | "galaxias" | "black-hole" | "sun" | "nebulosas" | "cumulos";
+
+export const SCENE_MODEL_PATHS: Partial<Record<WebglSceneKind, string>> = {
+  earth: "/models/earth.glb",
+  planetaria: "/models/saturn.glb",
+  galaxias: "/models/galaxy.glb",
+  "black-hole": "/models/black-hole.glb",
+  sun: "/models/sun.glb",
+};
+
+export function getModelUrlForScene(scene: WebglSceneKind): string | null {
+  return SCENE_MODEL_PATHS[scene] ?? null;
+}
+
+/**
+ * Computes a uniform scalar factor that scales a model of `maxExtent` to fit `targetRadius`.
+ */
+export function computeNormalizedModelScale(maxExtent: number, targetRadius: number): number {
+  if (
+    !Number.isFinite(maxExtent) ||
+    !Number.isFinite(targetRadius) ||
+    maxExtent <= 0 ||
+    targetRadius <= 0
+  ) {
+    return 1;
+  }
+  return (2 * targetRadius) / maxExtent;
+}
+
+/**
+ * Clamps the hardware max texture anisotropy into `[1, 8]` for crisp oblique sampling
+ * on planetary rings and grazing horizon silhouettes.
+ */
+export function getEffectiveAnisotropy(maxAnisotropy: number): number {
+  if (!Number.isFinite(maxAnisotropy) || maxAnisotropy < 1) {
+    return 1;
+  }
+  return Math.min(8, Math.floor(maxAnisotropy));
+}
 
 export interface SceneParticleBuffers {
   readonly glow: Float32Array;
@@ -19,6 +56,66 @@ export interface OrbitalCameraState {
 
 /** `[x, y, z, r, g, b, a, size]` packed per vertex. */
 export const PARTICLE_STRIDE_FLOATS = 8;
+
+/** `[x, y, baseZ, r, g, b, speed, endFactor, brightness]` packed per line-segment vertex. */
+export const WARP_STRIDE_FLOATS = 9;
+export const WARP_TUNNEL_DEPTH = 70;
+
+export interface IntroJourneyState {
+  readonly earthAlpha: number;
+  readonly earthDist: number;
+  readonly earthPanY: number;
+  readonly earthPitch: number;
+  readonly earthYaw: number;
+  readonly earthZOffset: number;
+  readonly earthRevealFactor: number;
+  readonly warpIntensity: number;
+  readonly warpTravel: number;
+  readonly fovRad: number;
+  readonly saturnAlpha: number;
+  readonly saturnDist: number;
+  readonly saturnPanY: number;
+  readonly saturnPitch: number;
+  readonly saturnYaw: number;
+  readonly saturnZOffset: number;
+}
+
+export interface ScrollJourneyState {
+  readonly saturnAlpha: number;
+  readonly saturnZOffset: number;
+  readonly blackHoleAlpha: number;
+  readonly blackHoleZOffset: number;
+  readonly sunAlpha: number;
+  readonly warpIntensity: number;
+  readonly warpTravel: number;
+  readonly fovRad: number;
+}
+
+export type Vec3Tuple = readonly [number, number, number];
+
+export interface ResponsiveStageLayout {
+  readonly isMobile: boolean;
+  readonly earthPos: Vec3Tuple;
+  readonly earthRevealPos: Vec3Tuple;
+  readonly earthStartDist: number;
+  readonly earthPullDist: number;
+  readonly earthScale: number;
+  readonly saturnPos: Vec3Tuple;
+  readonly saturnDist: number;
+  readonly saturnScale: number;
+  readonly blackHolePos: Vec3Tuple;
+  readonly blackHoleDist: number;
+  readonly blackHoleScale: number;
+  readonly sunPos: Vec3Tuple;
+  readonly sunScale: number;
+}
+
+export interface ScenePreloadContext {
+  readonly introProgress: number;
+  readonly scrollProgress: number;
+  readonly earthLoaded: boolean;
+  readonly blackHoleRequested: boolean;
+}
 
 type RgbTuple = readonly [number, number, number];
 
@@ -154,6 +251,40 @@ export function generateStarfieldData(quality: SceneQuality = "high"): Float32Ar
     const color = pick < 0.28 ? STAR_BLUE : pick < 0.78 ? STAR_WHITE : STAR_WARM;
     const mag = Math.pow(rand(), 2.2);
     pushVertex(out, x, y, z, color, 0.26 + mag * 0.68, 0.08 + mag * 0.22);
+  }
+
+  return new Float32Array(out);
+}
+
+/**
+ * Generates radial interstellar warp-tunnel star streaks (`2` vertices per streak for `gl.LINES`)
+ * used during the high-speed transit from Earth pull-back to Saturn.
+ */
+export function generateWarpStreaksData(quality: SceneQuality = "high"): Float32Array {
+  const rand = createMulberry32(88421);
+  const streakCount = scaleCount(420, quality);
+  const out: number[] = [];
+
+  for (let i = 0; i < streakCount; i++) {
+    const radius = 4.2 + Math.pow(rand(), 0.78) * 19.8;
+    const angle = rand() * Math.PI * 2;
+    const x = Math.cos(angle) * radius;
+    const y = Math.sin(angle) * radius;
+    const baseZ = rand() * WARP_TUNNEL_DEPTH;
+    const speed = 0.55 + rand() * 0.85;
+    const brightness = 0.16 + Math.pow(rand(), 1.9) * 0.4;
+
+    const spectral = rand();
+    const color =
+      spectral < 0.28
+        ? mixRgb(STAR_BLUE, STAR_WHITE, 0.35)
+        : spectral < 0.8
+          ? STAR_WHITE
+          : STAR_WARM;
+
+    // Head vertex (closer to camera) and tail vertex (stretched deeper along +Z/-Z tunnel axis)
+    out.push(x, y, baseZ, color[0], color[1], color[2], speed, 0, brightness);
+    out.push(x, y, baseZ, color[0], color[1], color[2], speed, 1, brightness);
   }
 
   return new Float32Array(out);
@@ -750,11 +881,256 @@ export function generateSceneData(
     case "planetaria":
       return generatePlanetData(quality);
     case "galaxias":
+    case "black-hole":
       return generateGalaxyData(quality);
+    case "sun":
+      return {
+        glow: new Float32Array(0),
+        dust: new Float32Array(0),
+        core: new Float32Array(0),
+        particleCount: 0,
+      };
     case "nebulosas":
       return generateNebulaData(quality);
     case "cumulos":
       return generateClusterData(quality);
+  }
+}
+
+const STAGE_FOV_RAD = 0.768;
+const STAGE_TAN_HALF_FOV = Math.tan(STAGE_FOV_RAD / 2);
+
+/**
+ * Computes responsive off-center world placements and camera distances for desktop and mobile,
+ * guaranteeing Earth/Saturn/Black Hole remain off-center and Saturn's outer rings never clip.
+ */
+export function computeResponsiveStageLayout(aspect: number): ResponsiveStageLayout {
+  const safeAspect = Math.max(0.42, Number.isFinite(aspect) && aspect > 0 ? aspect : 16 / 9);
+  const isMobile = safeAspect < 1.0;
+
+  // Frame the globe by its upper tangent, with its centre below the viewport.
+  const earthStartDist = Math.max(5.15, (isMobile ? 3.95 : 6.7) / safeAspect);
+  const horizonSlope = STAGE_TAN_HALF_FOV * (isMobile ? 0.14 : 0.7);
+  const normalLength = Math.hypot(1, horizonSlope);
+  const earthRadius = 3.2;
+  const tangentDepth = earthStartDist - (earthRadius * horizonSlope) / normalLength;
+  const earthPos: Vec3Tuple = [
+    tangentDepth * STAGE_TAN_HALF_FOV * safeAspect * (isMobile ? 1.12 : 0.6),
+    earthStartDist * horizonSlope - earthRadius * normalLength,
+    0,
+  ];
+  const sunZ = isMobile ? -56 : -40;
+  const sunHalfHeight = (earthStartDist - sunZ) * STAGE_TAN_HALF_FOV;
+  const sunPos: Vec3Tuple = [-0.75 * safeAspect * sunHalfHeight, 0.59 * sunHalfHeight, sunZ];
+
+  if (isMobile) {
+    const saturnScale = 0.94;
+    const blackHoleScale = 0.92;
+    const saturnPos: Vec3Tuple = [0.68, -3.45, 0];
+    const blackHolePos: Vec3Tuple = [-0.68, -3.15, 0];
+    const saturnMinHalfW = saturnPos[0] + 4.55 * saturnScale * 1.12;
+    const saturnDist = Math.max(15.2, saturnMinHalfW / (STAGE_TAN_HALF_FOV * safeAspect));
+    const blackHoleMinHalfW = Math.abs(blackHolePos[0]) + 4.65 * blackHoleScale * 1.1;
+    const blackHoleDist = Math.max(15.2, blackHoleMinHalfW / (STAGE_TAN_HALF_FOV * safeAspect));
+
+    return {
+      isMobile: true,
+      earthPos,
+      earthRevealPos: [0.92, -2.05, 0],
+      earthStartDist,
+      earthPullDist: Math.max(12.2, 6.4 / safeAspect),
+      earthScale: 1,
+      saturnPos,
+      saturnDist,
+      saturnScale,
+      blackHolePos,
+      blackHoleDist,
+      blackHoleScale,
+      sunPos,
+      sunScale: 0.56,
+    };
+  }
+
+  const saturnPos: Vec3Tuple = [2.25, -0.35, 0];
+  const blackHolePos: Vec3Tuple = [-2.35, -0.35, 0];
+  const saturnMinHalfW = saturnPos[0] + 4.55 * 1.12;
+  const saturnDist = Math.max(13.4, saturnMinHalfW / (STAGE_TAN_HALF_FOV * safeAspect));
+  const blackHoleMinHalfW = Math.abs(blackHolePos[0]) + 4.65 * 1.1;
+  const blackHoleDist = Math.max(13.2, blackHoleMinHalfW / (STAGE_TAN_HALF_FOV * safeAspect));
+
+  return {
+    isMobile: false,
+    earthPos,
+    earthRevealPos: [1.85, -0.35, 0],
+    earthStartDist,
+    earthPullDist: 10.6,
+    earthScale: 1.0,
+    saturnPos,
+    saturnDist,
+    saturnScale: 1.0,
+    blackHolePos,
+    blackHoleDist,
+    blackHoleScale: 1.0,
+    sunPos,
+    sunScale: 0.46,
+  };
+}
+
+/**
+ * Computes the continuous interstellar intro sequence from close-up Earth orbit,
+ * revealing the full globe, accelerating through stars, and decelerating onto Saturn (Planetario).
+ */
+export function computeIntroJourneyState(
+  rawProgress: number,
+  reducedMotion = false,
+): IntroJourneyState {
+  const t = clamp01(rawProgress);
+
+  if (reducedMotion) {
+    const fade = smoothstep(0.15, 0.85, t);
+    return {
+      earthAlpha: 1 - fade,
+      earthDist: 4.95,
+      earthPanY: 0,
+      earthPitch: 0,
+      earthYaw: 0,
+      earthZOffset: 0,
+      earthRevealFactor: 0,
+      warpIntensity: 0,
+      warpTravel: 0,
+      fovRad: STAGE_FOV_RAD,
+      saturnAlpha: fade,
+      saturnDist: 14.8,
+      saturnPanY: 0,
+      saturnPitch: 0,
+      saturnYaw: 0,
+      saturnZOffset: 0,
+    };
+  }
+
+  // Phase 1 (0..0.34): Brief dwell in low Earth orbit, then pull back to reveal the planet
+  const earthRevealFactor = smoothstep(0.08, 0.34, t);
+  const launch = Math.pow(smoothstep(0.28, 0.56, t), 1.8);
+  const earthZOffset = -38.0 * launch + 0;
+  const earthAlpha = 1 - smoothstep(0.38, 0.55, t);
+
+  // Phase 2 (0.28..0.88): High-speed starfield transit
+  const warpIn = smoothstep(0.26, 0.46, t);
+  const warpOut = 1 - smoothstep(0.62, 0.9, t);
+  const warpIntensity = clamp01(warpIn * warpOut);
+  const warpTravel = Math.pow(smoothstep(0.22, 0.92, t), 1.3) * 96;
+  const fovRad = STAGE_FOV_RAD + warpIntensity * 0.135;
+
+  // Phase 3 (0.56..1.0): Smooth deceleration onto Saturn (Planetario)
+  const arriveRaw = clamp01((t - 0.56) / 0.44);
+  const arriveEase = 1 - Math.pow(1 - arriveRaw, 3);
+  const saturnAlpha = smoothstep(0.56, 0.78, t);
+  const saturnZOffset = -44.0 * (1 - arriveEase) + 0;
+
+  return {
+    earthAlpha,
+    earthDist: lerp(4.95, 10.6, earthRevealFactor),
+    earthPanY: 0,
+    earthPitch: 0,
+    earthYaw: 0,
+    earthZOffset,
+    earthRevealFactor,
+    warpIntensity,
+    warpTravel,
+    fovRad,
+    saturnAlpha,
+    saturnDist: 14.8,
+    saturnPanY: 0,
+    saturnPitch: 0,
+    saturnYaw: 0,
+    saturnZOffset,
+  };
+}
+
+/**
+ * Computes the bidirectional scroll transition between Planetario (Saturn, `0`)
+ * and Cielo profundo (Black Hole, `1`) across the starfield.
+ */
+export function computeScrollJourneyState(
+  rawProgress: number,
+  reducedMotion = false,
+): ScrollJourneyState {
+  const t = clamp01(rawProgress);
+
+  if (reducedMotion) {
+    const fade = smoothstep(0.18, 0.82, t);
+    return {
+      saturnAlpha: 1 - fade,
+      saturnZOffset: 0,
+      blackHoleAlpha: fade,
+      blackHoleZOffset: 0,
+      sunAlpha: 1 - fade,
+      warpIntensity: 0,
+      warpTravel: 0,
+      fovRad: STAGE_FOV_RAD,
+    };
+  }
+
+  const saturnAlpha = 1 - smoothstep(0.14, 0.38, t);
+  const saturnZOffset = -36.0 * Math.pow(smoothstep(0.04, 0.42, t), 1.65) + 0;
+  const sunAlpha = 1 - smoothstep(0.12, 0.46, t);
+
+  const warpIn = smoothstep(0.16, 0.42, t);
+  const warpOut = 1 - smoothstep(0.58, 0.86, t);
+  const warpIntensity = clamp01(warpIn * warpOut);
+  const warpTravel = Math.pow(smoothstep(0.08, 0.94, t), 1.15) * 96;
+  const fovRad = STAGE_FOV_RAD + warpIntensity * 0.12;
+
+  const arriveRaw = clamp01((t - 0.56) / 0.44);
+  const arriveEase = 1 - Math.pow(1 - arriveRaw, 3);
+  const blackHoleAlpha = smoothstep(0.6, 0.86, t);
+  const blackHoleZOffset = -42.0 * (1 - arriveEase) + 0;
+
+  return {
+    saturnAlpha,
+    saturnZOffset,
+    blackHoleAlpha,
+    blackHoleZOffset,
+    sunAlpha,
+    warpIntensity,
+    warpTravel,
+    fovRad,
+  };
+}
+
+/**
+ * Computes a normalized directional light vector matching the apparent screen direction toward
+ * the distant visual Sun while maintaining a clear day-side + night-side terminator.
+ */
+export function computeSunLightDirection(
+  sunPos: Vec3Tuple,
+  bodyPos: Vec3Tuple,
+  earthVisibility = 0,
+): Vec3Tuple {
+  const dx = sunPos[0] - bodyPos[0];
+  const dy = sunPos[1] - bodyPos[1];
+  const xyMag = Math.hypot(dx, dy) || 1;
+  // Put the key slightly behind Earth to bring twilight into the cropped opening view.
+  const dz = xyMag * (0.01 - 0.74 * earthVisibility);
+  const len = Math.hypot(dx, dy, dz) || 1;
+  return [dx / len, dy / len, dz / len];
+}
+
+/**
+ * Enforces staged model loading: Earth & Sun first, Saturn during opening orbit, and
+ * Black Hole only once the user starts scrolling toward Cielo profundo or hovers/selects it.
+ */
+export function shouldStartLoadingScene(scene: WebglSceneKind, ctx: ScenePreloadContext): boolean {
+  switch (scene) {
+    case "earth":
+    case "sun":
+      return true;
+    case "planetaria":
+      return ctx.earthLoaded || ctx.introProgress >= 0.05;
+    case "black-hole":
+      return ctx.scrollProgress >= 0.08 || ctx.blackHoleRequested;
+    default:
+      return false;
   }
 }
 
@@ -785,4 +1161,11 @@ export function computeEarthIntroProgress(elapsedSeconds: number, durationSecond
   const raw = clamp01(elapsedSeconds / durationSeconds);
   // Cubic ease-in-out
   return raw < 0.5 ? 4 * raw * raw * raw : 1 - Math.pow(-2 * raw + 2, 3) / 2;
+}
+
+/**
+ * Returns the Y-axis spin multiplier for a 3D scene (`-1` reverses galaxy rotation so spiral arms trail naturally).
+ */
+export function getSceneSpinDirection(scene: WebglSceneKind): 1 | -1 {
+  return scene === "galaxias" ? -1 : 1;
 }

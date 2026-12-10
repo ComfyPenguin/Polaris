@@ -4,11 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { formatSiderealAngle, formatUtcObservatoryClock } from "@/lib/observatory/catalog-preview";
 
-const NAV_ITEMS = [
-  { href: "#explorador", label: "Explorador" },
-  { href: "#telemetria", label: "Telemetría" },
-  { href: "#equipo", label: "Equipo" },
-] as const;
+const NAV_ITEMS = [{ href: "#explorador", label: "Explorador" }] as const;
 
 /**
  * Sticky Spanish observatory navigation header with live client UTC and sidereal clock readout.
@@ -28,7 +24,7 @@ export function PublicHeader() {
   }, []);
 
   return (
-    <header className="border-border/70 bg-background/80 sticky top-0 z-40 border-b backdrop-blur-md">
+    <header className="fixed inset-x-0 top-0 z-40 bg-gradient-to-b from-black/85 via-black/35 to-transparent">
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-8">
         <Link
           href="/"
