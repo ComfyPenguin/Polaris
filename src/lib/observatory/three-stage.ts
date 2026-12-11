@@ -100,9 +100,9 @@ export function createStarSpriteTexture(): THREE.CanvasTexture | null {
   return texture;
 }
 
-/** Draws the distant solar disc and lens diffraction at a fixed apparent angular size. */
+/** Draws the distant solar disc and realistic optical lens glare at a fixed apparent angular size. */
 export function createSolarDisc() {
-  const haloRatio = 23;
+  const haloRatio = 36;
   const discWidth = 2 * Math.tan(THREE.MathUtils.degToRad(0.53) / 2);
   const width = discWidth * haloRatio;
   const material = new THREE.ShaderMaterial({
@@ -127,35 +127,82 @@ export function createSolarDisc() {
     fragmentShader: `
       varying vec2 vUv;
       uniform float uOpacity, uHaloRatio, uLensLook;
+
+      // Moffat / inverse-power-law scattering models real glass veiling glare without Gaussian plateaus.
+      vec2 opticalAureole(float r, float innerScale, float outerScale) {
+        float r2 = r * r;
+        float inner = 1.0 / pow(1.0 + r2 / (innerScale * innerScale), 1.7);
+        float outer = 1.0 / pow(1.0 + r2 / (outerScale * outerScale), 1.38);
+        return vec2(inner, outer);
+      }
+
+      // Straight-line aperture diffraction spike with constant narrow perpendicular thickness and
+      // subtle Fraunhofer spectral dispersion (longer wavelengths diffract slightly farther).
+      vec3 diffractionSpike(vec2 p, vec2 axis, float halfWidth, float lengthScale, float pixelSize) {
+        float along = abs(dot(p, axis));
+        float perp = abs(p.x * (-axis.y) + p.y * axis.x);
+        float w = max(halfWidth, 0.7 * pixelSize) + 0.012 * along;
+        float crossProfile = exp(-pow(perp / w, 1.35));
+        vec3 longitudinal = vec3(
+          1.0 / pow(1.0 + along / (lengthScale * 1.08), 2.15),
+          1.0 / pow(1.0 + along / lengthScale, 2.2),
+          1.0 / pow(1.0 + along / (lengthScale * 0.92), 2.25)
+        );
+        return longitudinal * crossProfile;
+      }
+
       void main() {
-        vec2 p = (vUv * 2. - 1.) * uHaloRatio;
+        vec2 p = (vUv * 2.0 - 1.0) * uHaloRatio;
         float r = length(p);
-        float edge = 0.5 * fwidth(r);
-        float disc = 1. - smoothstep(1. - edge, 1. + edge, r);
-        float angle = atan(p.y, p.x + 0.00001);
-        float diffraction = abs(cos(9. * (angle - 0.13)));
-        float distanceFromLimb = max(r - 1., 0.);
-        // A broad, saturated core models the camera's glare across the solar limb.
-        float glare = exp(-0.15 * r * r) + 0.48 * exp(-0.044 * r * r);
-        float rayFalloff = 0.19 + 0.038 * cos(2. * angle + 0.5) + 0.032 * cos(6. * angle);
-        float rays = (0.27 * pow(diffraction, 12.) + 0.11 * pow(diffraction, 3.))
-                   * exp(-rayFalloff * r);
-        float veil = 0.19 * exp(-0.17 * r);
-        float fade = 1. - smoothstep(0.7 * uHaloRatio, uHaloRatio, r);
-        float photographicGlow = min(glare + rays + veil, 1.) * fade;
-        vec3 photographicColor = mix(vec3(5., 4.95, 4.95), vec3(0.49, 0.58, 0.85), smoothstep(0., 14., r));
+        float pixelSize = max(fwidth(r), 0.02);
+        float edge = 0.5 * pixelSize;
+        float disc = 1.0 - smoothstep(1.0 - edge, 1.0 + edge, r);
+        float distantDisc = 1.0 - smoothstep(0.42 - edge, 0.42 + edge, r);
+        float edgeFade = 1.0 - smoothstep(0.58 * uHaloRatio, uHaloRatio, r);
 
-        float smallGlow = (0.74 * exp(-0.88 * distanceFromLimb) + 0.32 *
-          pow(abs(cos(7. * (angle - 0.13))), 6.) * exp(-0.45 * distanceFromLimb))
-          * (1. - smoothstep(6.5, 10., r));
-        vec3 smallGlowColor = mix(vec3(1., 0.80, 0.64), vec3(0.72, 0.76, 1.), smoothstep(1.5, 6., r));
-        vec3 smallDiscColor = mix(smallGlowColor, vec3(1.25, 1.22, 1.18), disc);
-        float smallDiscAlpha = mix(min(smallGlow, 1.), 1., disc);
+        // 3 axes (6 delicate spikes) matching the hexagonal lens aperture in createSolarLensFlareShader.
+        vec2 axis0 = vec2(0.9759, 0.2181);
+        vec2 axis1 = vec2(-0.6768, 0.7362);
+        vec2 axis2 = vec2(-0.2991, -0.9542);
 
-        vec3 color = mix(smallDiscColor, photographicColor, uLensLook);
-        float alpha = mix(smallDiscAlpha, photographicGlow, uLensLook);
-        // Apply the falloff in linear light before tone mapping in either render path.
-        gl_FragColor = vec4(color * alpha * uOpacity, 0.);
+        // Earth orbital camera view (uLensLook = 1): piercing incandescent core + silky warm-to-cool
+        // optical aureole + whisper-thin hexagonal aperture diffraction lines.
+        float earthCore = 15.0 * exp(-0.82 * r * r) + 3.2 * exp(-0.20 * r * r);
+        vec2 earthHalo = opticalAureole(r, 2.35, 6.2);
+        vec3 earthSpikes =
+          diffractionSpike(p, axis0, 0.095, 6.8, pixelSize) * 1.0 +
+          diffractionSpike(p, axis1, 0.09, 5.2, pixelSize) * 0.76 +
+          diffractionSpike(p, axis2, 0.09, 4.8, pixelSize) * 0.68;
+        float spikeEnvelope = smoothstep(0.7, 2.5, r) * (1.0 - smoothstep(0.44 * uHaloRatio, 0.88 * uHaloRatio, r));
+
+        vec3 earthRadiance =
+          vec3(1.0, 0.99, 0.96) * (earthCore + disc * 6.5) +
+          vec3(1.0, 0.93, 0.80) * (1.42 * earthHalo.x) +
+          vec3(0.72, 0.82, 1.0) * (0.34 * earthHalo.y) +
+          vec3(0.98, 0.96, 0.94) * earthSpikes * (0.145 * spikeEnvelope);
+        earthRadiance *= edgeFade;
+
+        // Distant outer-solar-system view at Saturn (uLensLook = 0): smaller, razor-crisp diamond
+        // solar pinpoint with tight warm-ivory aureole and subtle crystalline hairline glint.
+        float saturnCore = 10.5 * exp(-3.4 * r * r) + 1.65 * exp(-0.72 * r * r);
+        vec2 saturnHalo = opticalAureole(r, 0.72, 2.35);
+        vec3 saturnSpikes =
+          diffractionSpike(p, axis0, 0.06, 3.1, pixelSize) * 1.0 +
+          diffractionSpike(p, axis1, 0.055, 2.4, pixelSize) * 0.72 +
+          diffractionSpike(p, axis2, 0.055, 2.2, pixelSize) * 0.64;
+        float saturnFade = 1.0 - smoothstep(8.5, 15.0, r);
+        float saturnSpikeEnv = smoothstep(0.35, 1.2, r) * (1.0 - smoothstep(4.5, 10.0, r));
+
+        vec3 saturnRadiance =
+          vec3(1.0, 0.99, 0.96) * (saturnCore + distantDisc * 7.0) +
+          vec3(1.0, 0.92, 0.78) * (0.76 * saturnHalo.x) +
+          vec3(0.74, 0.83, 0.98) * (0.14 * saturnHalo.y) +
+          vec3(0.98, 0.96, 0.95) * saturnSpikes * (0.095 * saturnSpikeEnv);
+        saturnRadiance *= saturnFade;
+
+        vec3 radiance = mix(saturnRadiance, earthRadiance, uLensLook);
+        // Output linear HDR radiance before tone mapping in either render path.
+        gl_FragColor = vec4(radiance * uOpacity, 0.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }

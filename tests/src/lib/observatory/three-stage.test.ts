@@ -176,6 +176,22 @@ describe("Observatory shared Three.js stage", () => {
     expect(sun.material.depthWrite).toBe(false);
     expect(sun.material.transparent).toBe(true);
     expect(sun.material.uniforms.uOpacity!.value).toBe(1);
+    expect(sun.material.uniforms.uLensLook!.value).toBe(1);
+  });
+
+  it("renders the solar halo with inverse-power-law optical scattering and straight-line diffraction instead of polar starburst wedges", () => {
+    const sun = createSolarDisc();
+    const frag = sun.material.fragmentShader;
+
+    // Avoid polar cos(N * angle) starburst wedges that fan out into artificial spikes
+    expect(frag).not.toContain("atan(");
+    expect(frag).not.toMatch(/cos\(\s*\d+\.?\s*\*\s*\(?\s*angle/);
+
+    // Use physically-based straight-line perpendicular diffraction and optical aureole falloff
+    expect(frag).toContain("diffractionSpike");
+    expect(frag).toContain("opticalAureole");
+    expect(frag).toContain("#include <tonemapping_fragment>");
+    expect(frag).toContain("#include <colorspace_fragment>");
   });
 
   it("tracks the projected Sun and fades lens reflections out with the source", () => {
