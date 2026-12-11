@@ -174,7 +174,7 @@ export function ObservatoryHero() {
         />
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_55%,rgba(0,0,0,0.04)_0%,rgba(0,0,0,0.34)_68%,rgba(0,0,0,0.72)_100%)]"
+          className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,rgba(0,0,0,0.55),transparent_55%)] md:bg-[linear-gradient(270deg,rgba(0,0,0,0.55),transparent_55%)] md:mask-[linear-gradient(180deg,black_55%,transparent_88%)]"
           style={{ opacity: smoothstep(0.18, 0.82, scrollProgress) }}
         />
 

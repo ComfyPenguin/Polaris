@@ -11,10 +11,13 @@ import {
   computeBlackHolePostProcessMix,
   configureObservatoryRenderer,
   createBlackHoleGradeShader,
+  createGargantuaBlackHoleEntry,
   createObservatoryLights,
   computeEarthPostProcessMix,
   computeSaturnPostProcessMix,
+  disposeObjectTree,
   polishLoadedModel,
+  setGroupOpacity,
   updateModelSunDirection,
   updateObservatorySunLight,
 } from "@/lib/observatory/three-stage";
@@ -295,9 +298,22 @@ describe("Observatory shared Three.js stage", () => {
     expect(
       north.clone().applyQuaternion(orientation).distanceTo(north.clone().applyQuaternion(initial)),
     ).toBeCloseTo(0);
-    const other = initial.clone();
-    applyBodyDragRotation("black-hole", other, yaw, pitch);
-    expect(other.angleTo(initial.clone().premultiply(yaw).premultiply(pitch))).toBeCloseTo(0);
+  });
+
+  it("keeps the black hole on its natural axis when the pointer moves vertically or diagonally", () => {
+    const initial = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.055, 0, -0.32));
+    const axis = new THREE.Vector3(0, 1, 0);
+    const yaw = new THREE.Quaternion().setFromAxisAngle(axis, 0.6);
+    const pitch = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.4);
+    const orientation = initial.clone();
+
+    applyBodyDragRotation("black-hole", orientation, new THREE.Quaternion(), pitch);
+    expect(orientation.angleTo(initial)).toBeCloseTo(0);
+    applyBodyDragRotation("black-hole", orientation, yaw, pitch);
+    expect(orientation.angleTo(initial.clone().multiply(yaw))).toBeCloseTo(0);
+    expect(
+      axis.clone().applyQuaternion(orientation).angleTo(axis.applyQuaternion(initial)),
+    ).toBeCloseTo(0);
   });
 
   it("drifts the cloud shell eastward relative to Earth without moving its surface or Moon", () => {
@@ -427,7 +443,35 @@ describe("Observatory shared Three.js stage", () => {
     expect(centerMat.transparent).toBe(false);
     expect(centerMat.depthWrite).toBe(true);
     expect(centerMat.color.r).toBe(0);
+    expect(centerMat.metalness).toBe(1);
+    expect(centerMat.envMapIntensity).toBe(0);
     expect(distortMesh.visible).toBe(false);
+  });
+
+  it("hides the orbiting planet mesh in the black-hole scene without affecting Earth's Planet surface", () => {
+    const bhRoot = new THREE.Group();
+    const geo = new THREE.SphereGeometry(0.5, 8, 8);
+    const planetByMat = new THREE.Mesh(
+      geo.clone(),
+      new THREE.MeshStandardMaterial({ name: "Planet" }),
+    );
+    const planetByName = new THREE.Mesh(
+      geo.clone(),
+      new THREE.MeshStandardMaterial({ name: "other" }),
+    );
+    planetByName.name = "Planet_Planet_0";
+    bhRoot.add(planetByMat, planetByName);
+
+    polishLoadedModel(bhRoot, "black-hole", null, 4);
+
+    expect(planetByMat.visible).toBe(false);
+    expect(planetByName.visible).toBe(false);
+
+    const earthRoot = new THREE.Group();
+    const earthSurface = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ name: "Planet" }));
+    earthRoot.add(earthSurface);
+    polishLoadedModel(earthRoot, "earth", null, 4);
+    expect(earthSurface.visible).toBe(true);
   });
 
   it("keeps Saturn's ring plane steady as the planet rotates in close orbit", () => {
@@ -444,6 +488,32 @@ describe("Observatory shared Three.js stage", () => {
     spinTarget.rotateY(1.0);
 
     expect(ringNormal().angleTo(initialNormal)).toBeCloseTo(0);
+  });
+
+  it("keeps the black hole's accretion disk plane steady as it rotates around its natural axis", () => {
+    const source = new THREE.Group();
+    const ring = new THREE.Mesh(new THREE.RingGeometry(1, 2), new THREE.MeshStandardMaterial());
+    ring.name = "black hole_ring_ring_0";
+    ring.rotation.set(-1.1, 0.3, 0.6);
+    const center = new THREE.Mesh(
+      new THREE.SphereGeometry(0.5, 8, 8),
+      new THREE.MeshBasicMaterial(),
+    );
+    center.name = "black hole_black hole center_0";
+    source.add(ring, center);
+
+    const { pivot, spinTarget } = buildNormalizedModelGroup(source, "black-hole", null, 4);
+    const ringNormal = () => {
+      pivot.updateMatrixWorld(true);
+      return new THREE.Vector3(0, 0, 1).applyQuaternion(
+        ring.getWorldQuaternion(new THREE.Quaternion()),
+      );
+    };
+    const initialNormal = ringNormal();
+    expect(initialNormal.angleTo(new THREE.Vector3(0, 1, 0))).toBeCloseTo(0, 5);
+    spinTarget.rotateY(1.0);
+
+    expect(ringNormal().angleTo(initialNormal)).toBeCloseTo(0, 5);
   });
 
   it("lifts the moons' shadows while preserving the Saturn model's orbital motion and scale", () => {
@@ -734,6 +804,8 @@ describe("Observatory shared Three.js stage", () => {
     expect(origCenterMesh.renderOrder).toBe(1);
     expect(origCenterMat.side).toBe(THREE.FrontSide);
     expect(origCenterMat.color.r).toBe(0);
+    expect(origCenterMat.metalness).toBe(1);
+    expect(origCenterMat.envMapIntensity).toBe(0);
     expect(origCenterMat.transparent).toBe(false);
     expect(origCenterMat.opacity).toBe(1);
     expect(origCenterMat.depthWrite).toBe(true);
@@ -767,5 +839,86 @@ describe("Observatory shared Three.js stage", () => {
     expect(optRing2Mat.color.g).toBeGreaterThan(optRing2Mat.color.b);
     expect(optRing2Mat.emissive.getHex()).toBe(0);
     expect(optLight2Mat.emissiveIntensity).toBeCloseTo(1.15, 5);
+  });
+
+  it("builds a procedural Gargantua gravitational-lensing black hole entry with opacity fading, locked spin sync, and mobile step budget", () => {
+    const high = createGargantuaBlackHoleEntry("high");
+    const mobile = createGargantuaBlackHoleEntry("mobile");
+
+    expect(high.pivot.visible).toBe(false);
+    expect(high.spinTarget.parent).toBe(high.pivot);
+    expect(high.updateShaderUniforms).toBeDefined();
+
+    let highMesh: THREE.Mesh | undefined;
+    high.spinTarget.traverse((child) => {
+      if (child instanceof THREE.Mesh && !highMesh) highMesh = child;
+    });
+    let mobileMesh: THREE.Mesh | undefined;
+    mobile.spinTarget.traverse((child) => {
+      if (child instanceof THREE.Mesh && !mobileMesh) mobileMesh = child;
+    });
+
+    expect(highMesh).toBeDefined();
+    expect(mobileMesh).toBeDefined();
+    expect(highMesh!.frustumCulled).toBe(false);
+    expect(highMesh!.material).toBeInstanceOf(THREE.ShaderMaterial);
+    expect(mobileMesh!.material).toBeInstanceOf(THREE.ShaderMaterial);
+
+    const highMat = highMesh!.material as THREE.ShaderMaterial;
+    const mobileMat = mobileMesh!.material as THREE.ShaderMaterial;
+    expect(highMat.depthTest).toBe(false);
+    expect(highMat.depthWrite).toBe(false);
+    expect(highMat.transparent).toBe(true);
+    expect(highMat.premultipliedAlpha).toBe(true);
+
+    for (const key of [
+      "uOpacity",
+      "uTime",
+      "uCameraPos",
+      "uInvProjection",
+      "uCameraWorldMatrix",
+      "uBlackHolePos",
+      "uBlackHoleScale",
+      "uInvSpinMatrix",
+      "uMaxSteps",
+    ]) {
+      expect(highMat.uniforms[key]).toBeDefined();
+    }
+
+    expect(mobileMat.uniforms.uMaxSteps!.value).toBeLessThan(highMat.uniforms.uMaxSteps!.value);
+
+    setGroupOpacity(high.pivot, 0.5);
+    expect(high.pivot.visible).toBe(true);
+    expect(highMat.uniforms.uOpacity!.value).toBeCloseTo(0.5, 6);
+
+    setGroupOpacity(high.pivot, 0);
+    expect(high.pivot.visible).toBe(false);
+
+    high.pivot.position.set(-1.1, 0.06, 0);
+    high.pivot.scale.setScalar(0.94);
+    high.spinTarget.quaternion.setFromEuler(new THREE.Euler(0.11, 0.5, -0.34));
+    const tiltedAxis = new THREE.Vector3(0, 1, 0).applyQuaternion(high.spinTarget.quaternion);
+
+    const camera = new THREE.PerspectiveCamera(44, 16 / 9, 0.1, 240);
+    camera.position.set(0, 0, 1.9);
+    camera.lookAt(0, 0, 0);
+    camera.updateMatrixWorld();
+
+    high.updateShaderUniforms?.(camera, 2.5);
+
+    expect((highMat.uniforms.uBlackHolePos!.value as THREE.Vector3).toArray()).toEqual([
+      -1.1, 0.06, 0,
+    ]);
+    expect(highMat.uniforms.uBlackHoleScale!.value).toBeCloseTo(0.94, 6);
+    expect((highMat.uniforms.uCameraPos!.value as THREE.Vector3).z).toBeCloseTo(1.9, 6);
+    expect(highMat.uniforms.uTime!.value).toBeCloseTo(2.5, 6);
+
+    const recoveredAxis = tiltedAxis
+      .clone()
+      .applyMatrix3(highMat.uniforms.uInvSpinMatrix!.value as THREE.Matrix3);
+    expect(recoveredAxis.distanceTo(new THREE.Vector3(0, 1, 0))).toBeCloseTo(0, 5);
+
+    disposeObjectTree(high.pivot);
+    disposeObjectTree(mobile.pivot);
   });
 });

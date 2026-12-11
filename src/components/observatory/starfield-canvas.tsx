@@ -19,6 +19,7 @@ import {
   createEarthGradeShader,
   configureObservatoryRenderer,
   createBlackHoleGradeShader,
+  createGargantuaBlackHoleEntry,
   createObservatoryGltfLoader,
   createObservatoryLights,
   createSpaceEnvironmentTexture,
@@ -223,7 +224,7 @@ export function StarfieldCanvas({
     const userQuaternions: Record<DraggableBodyKind, THREE.Quaternion> = {
       earth: new THREE.Quaternion().setFromEuler(new THREE.Euler(0.16, 0.45, 0.1)),
       planetaria: new THREE.Quaternion().setFromEuler(new THREE.Euler(0.36, -0.44, -0.28)),
-      "black-hole": new THREE.Quaternion().setFromEuler(new THREE.Euler(0.16, 0.44, -0.06)),
+      "black-hole": new THREE.Quaternion().setFromEuler(new THREE.Euler(0.055, 0, -0.32)),
     };
     const spinAngles: Record<DraggableBodyKind, number> = {
       earth: 0,
@@ -261,6 +262,15 @@ export function StarfieldCanvas({
 
     const ensureSceneModel = (kind: WebglSceneKind) => {
       if (loadedModels.has(kind) || loadingKinds.has(kind)) return;
+      if (kind === "black-hole") {
+        requestedKinds.add(kind);
+        const entry = createGargantuaBlackHoleEntry(quality);
+        loadedModels.set(kind, entry);
+        loadedModelUrls[kind] = "procedural://gargantua-shader";
+        scene.add(entry.pivot);
+        stateRef.current.needsRender = true;
+        return;
+      }
       const modelUrl = getModelUrlForScene(kind);
       if (!modelUrl) return;
 
@@ -419,6 +429,7 @@ export function StarfieldCanvas({
 
     let rafId = 0;
     let lastTime = performance.now();
+    let bhShaderTime = 0;
     let appliedFovDeg = THREE.MathUtils.radToDeg(0.768);
     const sunDirVec = new THREE.Vector3();
     const activeBodyTarget = new THREE.Vector3();
@@ -478,15 +489,15 @@ export function StarfieldCanvas({
       }
 
       const earthEntry = loadedModels.get("earth");
+      const saturnEntry = loadedModels.get("planetaria");
+      const bhEntry = loadedModels.get("black-hole");
       if (!s.paused && !s.reducedMotion) {
         if (s.isIntroActive) earthEntry?.advanceCloudRotation?.(dt);
+        if (bhEntry?.pivot.visible) bhShaderTime += dt;
         spinAngles.earth += dt * 0.045;
         spinAngles.planetaria += dt * 0.07;
         spinAngles["black-hole"] += dt * 0.08;
       }
-
-      const saturnEntry = loadedModels.get("planetaria");
-      const bhEntry = loadedModels.get("black-hole");
 
       let sunAlpha = 1;
 
@@ -509,6 +520,7 @@ export function StarfieldCanvas({
               );
         camera.position.set(0, 0, camZ);
         camera.lookAt(0, 0, 0);
+        camera.updateMatrixWorld();
 
         const earthX = lerpScalar(
           layout.earthPos[0],
@@ -572,6 +584,7 @@ export function StarfieldCanvas({
         );
         camera.position.set(0, 0, camZ);
         camera.lookAt(0, 0, 0);
+        camera.updateMatrixWorld();
 
         bodyAlphas.earth = 0;
         bodyAlphas.planetaria = scroll.saturnAlpha;
@@ -613,6 +626,7 @@ export function StarfieldCanvas({
             .copy(userQuaternions["black-hole"])
             .multiply(ambientSpinQuat);
           setGroupOpacity(bhEntry.pivot, scroll.blackHoleAlpha);
+          bhEntry.updateShaderUniforms?.(camera, bhShaderTime);
         }
 
         if (scroll.saturnAlpha >= 0.05) {
@@ -678,8 +692,14 @@ export function StarfieldCanvas({
       // Earth's zero-radius bloom is handled by its grading pass.
       bloomPass.strength = saturnMix.bloomStrength + bhMix.bloomStrength;
       bloomPass.enabled = bloomPass.strength > 0.005;
-      bloomPass.radius = lerpScalar(0.36, 0.42, saturnMix.weight);
-      bloomPass.threshold = lerpScalar(0.92, 0.62, saturnMix.weight);
+      bloomPass.radius =
+        bhMix.gradeIntensity > 0.005
+          ? lerpScalar(0.36, 0.14, bhMix.gradeIntensity)
+          : lerpScalar(0.36, 0.42, saturnMix.weight);
+      bloomPass.threshold =
+        bhMix.gradeIntensity > 0.005
+          ? lerpScalar(0.92, 1.12, bhMix.gradeIntensity)
+          : lerpScalar(0.92, 0.62, saturnMix.weight);
       if (
         earthGradePass.enabled ||
         gradePass.enabled ||

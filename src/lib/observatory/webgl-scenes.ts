@@ -822,7 +822,7 @@ const STAGE_TAN_HALF_FOV = Math.tan(STAGE_FOV_RAD / 2);
 
 /**
  * Computes responsive off-center world placements and camera distances for desktop and mobile,
- * with close orbits for Earth and Saturn and space around the black hole.
+ * with close orbits for Earth, Saturn, and the left-anchored Black Hole accretion disk close-up.
  */
 export function computeResponsiveStageLayout(aspect: number): ResponsiveStageLayout {
   const safeAspect = Math.max(0.42, Number.isFinite(aspect) && aspect > 0 ? aspect : 16 / 9);
@@ -851,12 +851,17 @@ export function computeResponsiveStageLayout(aspect: number): ResponsiveStageLay
     0,
   ];
 
+  const blackHoleDist = isMobile ? 3.05 : 1.9;
+  const blackHoleHalfHeight = blackHoleDist * STAGE_TAN_HALF_FOV;
+  const blackHolePos: Vec3Tuple = [
+    -blackHoleHalfHeight * safeAspect * (isMobile ? 0.78 : 0.82),
+    blackHoleHalfHeight * (isMobile ? -0.28 : 0.08),
+    0,
+  ];
+
   if (isMobile) {
     const saturnScale = 0.94;
-    const blackHoleScale = 0.92;
-    const blackHolePos: Vec3Tuple = [-0.68, -3.15, 0];
-    const blackHoleMinHalfW = Math.abs(blackHolePos[0]) + 4.65 * blackHoleScale * 1.1;
-    const blackHoleDist = Math.max(15.2, blackHoleMinHalfW / (STAGE_TAN_HALF_FOV * safeAspect));
+    const blackHoleScale = 0.94;
 
     return {
       isMobile: true,
@@ -874,10 +879,6 @@ export function computeResponsiveStageLayout(aspect: number): ResponsiveStageLay
       sunPos,
     };
   }
-
-  const blackHolePos: Vec3Tuple = [-2.35, -0.35, 0];
-  const blackHoleMinHalfW = Math.abs(blackHolePos[0]) + 4.65 * 1.1;
-  const blackHoleDist = Math.max(13.2, blackHoleMinHalfW / (STAGE_TAN_HALF_FOV * safeAspect));
 
   return {
     isMobile: false,

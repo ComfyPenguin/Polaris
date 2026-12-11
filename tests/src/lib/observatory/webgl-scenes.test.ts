@@ -262,6 +262,30 @@ describe("WebGL 3D procedural scenes", () => {
     }
   });
 
+  it("anchors the black hole in a close-up on the left edge so its accretion disks dominate the frame", () => {
+    const fovRad = 0.768;
+    const tanHalfFov = Math.tan(fovRad / 2);
+
+    for (const aspect of [1280 / 720, 1440 / 900, 1514 / 1291, 390 / 844]) {
+      const layout = computeResponsiveStageLayout(aspect);
+      const bhHalfHeight = layout.blackHoleDist * tanHalfFov;
+      const ndcX = layout.blackHolePos[0] / (bhHalfHeight * aspect);
+      const ndcY = layout.blackHolePos[1] / bhHalfHeight;
+
+      expect(ndcX).toBeGreaterThan(-0.92);
+      expect(ndcX).toBeLessThan(-0.7);
+      if (layout.isMobile) {
+        expect(ndcY).toBeLessThan(-0.15);
+        expect((4.65 * layout.blackHoleScale) / bhHalfHeight).toBeGreaterThan(3.0);
+      } else {
+        expect(ndcY).toBeGreaterThan(-0.1);
+        expect(ndcY).toBeLessThan(0.25);
+        expect((0.5 * layout.blackHoleScale) / bhHalfHeight).toBeGreaterThan(0.55);
+      }
+      expect(layout.blackHoleDist).toBeGreaterThan(1.2 * layout.blackHoleScale);
+    }
+  });
+
   it("keeps the field of view fixed throughout the round trip from Saturn to the black hole", () => {
     const start = computeScrollJourneyState(0);
     expect(start.saturnAlpha).toBe(1);
