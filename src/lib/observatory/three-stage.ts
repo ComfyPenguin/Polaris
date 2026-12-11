@@ -530,6 +530,97 @@ export function applyEarthNightTerminatorShader(
 }
 
 /**
+ * Tunes Saturn's instanced ring boulders (`saturn2_A`) as sunlit crystalline ice fragments
+ * with shadow-masked backlit translucency and view-dependent specular glints.
+ */
+function applySaturnRingRockGlintShader(mat: THREE.MeshStandardMaterial): void {
+  mat.side = THREE.FrontSide;
+  mat.roughness = 0.3;
+  mat.metalness = 0.06;
+  mat.customProgramCacheKey = () => "polaris-saturn-ring-rocks-glint-v1";
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        "#include <common>",
+        `#include <common>
+        varying vec3 vPolarisRockFacetView;
+        varying vec2 vPolarisRockSeed;
+        vec3 polarisRockHash3(vec3 p) {
+          vec3 q = fract(p * vec3(0.01031, 0.01030, 0.00973));
+          q += dot(q, q.yxz + 33.33);
+          return fract((q.xxy + q.yxx) * q.zyx);
+        }`,
+      )
+      .replace(
+        "#include <beginnormal_vertex>",
+        `#include <beginnormal_vertex>
+        #ifdef USE_INSTANCING
+          vec3 polarisRockAnchor = instanceMatrix[3].xyz;
+        #else
+          vec3 polarisRockAnchor = position;
+        #endif
+        vec3 polarisRockHash = polarisRockHash3(polarisRockAnchor);
+        float polarisFacetPhi = polarisRockHash.x * 6.2831853;
+        float polarisFacetZ = polarisRockHash.y * 2.0 - 1.0;
+        float polarisFacetR = sqrt(max(1.0 - polarisFacetZ * polarisFacetZ, 0.0));
+        vec3 polarisLocalFacet = vec3(
+          polarisFacetR * cos(polarisFacetPhi),
+          polarisFacetR * sin(polarisFacetPhi),
+          polarisFacetZ
+        );
+        vPolarisRockFacetView = normalize(normalMatrix * polarisLocalFacet);
+        vPolarisRockSeed = vec2(
+          polarisRockHash.z,
+          fract(polarisRockHash.x * 17.31 + polarisRockHash.y * 31.17)
+        );`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <common>",
+        `#include <common>
+        varying vec3 vPolarisRockFacetView;
+        varying vec2 vPolarisRockSeed;`,
+      )
+      .replace(
+        "#include <shadowmap_pars_fragment>",
+        "#include <shadowmap_pars_fragment>\n#include <shadowmask_pars_fragment>",
+      )
+      .replace(
+        "#include <lights_fragment_begin>",
+        `#include <lights_fragment_begin>
+        #if NUM_DIR_LIGHTS > 0
+          // The solar light casts shadows and is first in the directional light array.
+          DirectionalLight polarisRockSun = directionalLights[0];
+          vec3 polarisRockSunLight = polarisRockSun.color * getShadowMask();
+          float polarisRockWrap = clamp((dot(geometryNormal, polarisRockSun.direction) + 0.65) / 1.65, 0.0, 1.0);
+          float polarisRockRim = pow(1.0 - clamp(dot(geometryNormal, geometryViewDir), 0.0, 1.0), 2.1);
+          float polarisRockForward = 0.30 + 0.70 * pow(max(-dot(geometryViewDir, polarisRockSun.direction), 0.0), 1.5);
+          vec3 polarisIceAlbedo = mix(diffuseColor.rgb, vec3(0.96, 0.91, 0.80), 0.18);
+          reflectedLight.directDiffuse += polarisIceAlbedo * polarisRockSunLight * (
+            0.10 * polarisRockWrap + 0.16 * polarisRockRim * polarisRockForward
+          );
+
+          vec3 polarisRockHalfRaw = polarisRockSun.direction + geometryViewDir;
+          float polarisRockHalfLen = length(polarisRockHalfRaw);
+          vec3 polarisRockHalfDir = polarisRockHalfLen > 0.001
+            ? polarisRockHalfRaw / polarisRockHalfLen
+            : geometryNormal;
+          float polarisRockSurfaceSpec = pow(max(dot(geometryNormal, polarisRockHalfDir), 0.0), 36.0);
+          float polarisFacetAlign = abs(dot(normalize(vPolarisRockFacetView), polarisRockHalfDir));
+          float polarisRockMagnitude = vPolarisRockSeed.x * vPolarisRockSeed.x;
+          float polarisRockShimmer = pow(polarisFacetAlign, 32.0) * (0.16 + 0.26 * vPolarisRockSeed.x);
+          float polarisRockSparkle = pow(polarisFacetAlign, 140.0) * (2.0 + 4.4 * polarisRockMagnitude);
+          vec3 polarisRockGlintTint = mix(vec3(1.0, 0.95, 0.84), vec3(0.90, 0.96, 1.0), vPolarisRockSeed.y);
+          reflectedLight.directSpecular += polarisRockGlintTint * polarisRockSunLight * (
+            0.32 * polarisRockSurfaceSpec + polarisRockShimmer + polarisRockSparkle
+          );
+        #endif`,
+      );
+  };
+  mat.needsUpdate = true;
+}
+
+/**
  * Updates `uSunDir` uniforms across a model tree so terminator lighting and atmosphere stay in sync.
  */
 export function updateModelSunDirection(root: THREE.Object3D, sunDir: THREE.Vector3): void {
@@ -664,7 +755,7 @@ export function polishLoadedModel(
               );
           };
         } else if (mat.name === "saturn2_A") {
-          mat.side = THREE.FrontSide;
+          applySaturnRingRockGlintShader(mat);
         }
       } else if (kind === "black-hole") {
         if (mat.name === "ring") {

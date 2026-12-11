@@ -541,6 +541,32 @@ describe("Observatory shared Three.js stage", () => {
     expect(shader.fragmentShader).toContain("polarisRingSun.color * getShadowMask()");
   });
 
+  it("gives sunlit Saturn ring rocks icy specular glints while keeping shadowed rocks dark", () => {
+    const saturn = buildSaturnTestRoot();
+    polishLoadedModel(saturn.root, "planetaria", null, 8);
+
+    expect(saturn.rocksInstanced.receiveShadow).toBe(true);
+    expect(saturn.rockMat.roughness).toBeLessThan(0.4);
+    expect(saturn.rockMat.emissive.getHex()).toBe(0);
+    expect(saturn.rockMat.customProgramCacheKey?.()).toBe("polaris-saturn-ring-rocks-glint-v1");
+
+    const shader = {
+      vertexShader: THREE.ShaderLib.standard.vertexShader,
+      fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+    };
+    saturn.rockMat.onBeforeCompile(
+      shader as Parameters<THREE.Material["onBeforeCompile"]>[0],
+      {} as THREE.WebGLRenderer,
+    );
+
+    expect(shader.vertexShader).toContain("vPolarisRockFacetView");
+    expect(shader.vertexShader).toContain("instanceMatrix[3].xyz");
+    expect(shader.fragmentShader).toContain("#include <shadowmask_pars_fragment>");
+    expect(shader.fragmentShader).toContain("polarisRockSun.color * getShadowMask()");
+    expect(shader.fragmentShader).toContain("reflectedLight.directSpecular +=");
+    expect(shader.fragmentShader).toContain("polarisRockSparkle");
+  });
+
   it("computes zero-impact Black Hole post-processing mix at alpha 0 and scales smoothly to 1", () => {
     for (const zero of [0, -0.5, Number.NaN]) {
       expect(computeBlackHolePostProcessMix(zero)).toEqual({
