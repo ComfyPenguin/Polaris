@@ -16,7 +16,6 @@ export const TARGET_RADII: Record<WebglSceneKind, number> = {
   planetaria: 4.55,
   galaxias: 6.0,
   "black-hole": 4.65,
-  sun: 1.05,
   nebulosas: 4.8,
   cumulos: 4.8,
 };
@@ -101,29 +100,148 @@ export function createStarSpriteTexture(): THREE.CanvasTexture | null {
   return texture;
 }
 
-/**
- * Generates a warm solar corona halo sprite texture for the distant visual Sun.
- */
-export function createSunGlowSpriteTexture(): THREE.CanvasTexture | null {
-  if (typeof document === "undefined") return null;
-  const texCanvas = document.createElement("canvas");
-  texCanvas.width = 128;
-  texCanvas.height = 128;
-  const ctx = texCanvas.getContext("2d");
-  if (!ctx) return null;
+/** Draws the distant solar disc and lens diffraction at a fixed apparent angular size. */
+export function createSolarDisc() {
+  const haloRatio = 23;
+  const discWidth = 2 * Math.tan(THREE.MathUtils.degToRad(0.53) / 2);
+  const width = discWidth * haloRatio;
+  const material = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    premultipliedAlpha: true,
+    uniforms: {
+      uOpacity: { value: 1 },
+      uHaloRatio: { value: haloRatio },
+      uLensLook: { value: 1 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        vec4 center = modelViewMatrix * vec4(0., 0., 0., 1.);
+        center.xy += position.xy * -center.z;
+        gl_Position = projectionMatrix * center;
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      uniform float uOpacity, uHaloRatio, uLensLook;
+      void main() {
+        vec2 p = (vUv * 2. - 1.) * uHaloRatio;
+        float r = length(p);
+        float edge = 0.5 * fwidth(r);
+        float disc = 1. - smoothstep(1. - edge, 1. + edge, r);
+        float angle = atan(p.y, p.x + 0.00001);
+        float diffraction = abs(cos(9. * (angle - 0.13)));
+        float distanceFromLimb = max(r - 1., 0.);
+        // A broad, saturated core models the camera's glare across the solar limb.
+        float glare = exp(-0.15 * r * r) + 0.48 * exp(-0.044 * r * r);
+        float rayFalloff = 0.19 + 0.038 * cos(2. * angle + 0.5) + 0.032 * cos(6. * angle);
+        float rays = (0.27 * pow(diffraction, 12.) + 0.11 * pow(diffraction, 3.))
+                   * exp(-rayFalloff * r);
+        float veil = 0.19 * exp(-0.17 * r);
+        float fade = 1. - smoothstep(0.7 * uHaloRatio, uHaloRatio, r);
+        float photographicGlow = min(glare + rays + veil, 1.) * fade;
+        vec3 photographicColor = mix(vec3(5., 4.95, 4.95), vec3(0.49, 0.58, 0.85), smoothstep(0., 14., r));
 
-  const grad = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
-  grad.addColorStop(0, "rgba(255, 254, 245, 1)");
-  grad.addColorStop(0.14, "rgba(255, 232, 168, 0.85)");
-  grad.addColorStop(0.38, "rgba(255, 182, 92, 0.28)");
-  grad.addColorStop(0.7, "rgba(255, 136, 42, 0.06)");
-  grad.addColorStop(1, "rgba(255, 120, 24, 0)");
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 128, 128);
+        float smallGlow = (0.74 * exp(-0.88 * distanceFromLimb) + 0.32 *
+          pow(abs(cos(7. * (angle - 0.13))), 6.) * exp(-0.45 * distanceFromLimb))
+          * (1. - smoothstep(6.5, 10., r));
+        vec3 smallGlowColor = mix(vec3(1., 0.80, 0.64), vec3(0.72, 0.76, 1.), smoothstep(1.5, 6., r));
+        vec3 smallDiscColor = mix(smallGlowColor, vec3(1.25, 1.22, 1.18), disc);
+        float smallDiscAlpha = mix(min(smallGlow, 1.), 1., disc);
 
-  const texture = new THREE.CanvasTexture(texCanvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  return texture;
+        vec3 color = mix(smallDiscColor, photographicColor, uLensLook);
+        float alpha = mix(smallDiscAlpha, photographicGlow, uLensLook);
+        // Apply the falloff in linear light before tone mapping in either render path.
+        gl_FragColor = vec4(color * alpha * uOpacity, 0.);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+  const disc = new THREE.Mesh(new THREE.PlaneGeometry(width, width), material);
+  // Its vertices expand with camera depth, beyond the geometry's local bounding sphere.
+  disc.frustumCulled = false;
+  return disc;
+}
+
+/** Composites internal lens reflections along the line from the source through the frame center. */
+export function createSolarLensFlareShader() {
+  return {
+    name: "SolarLensFlare",
+    uniforms: {
+      tDiffuse: { value: null as THREE.Texture | null },
+      sunNdc: { value: new THREE.Vector3() },
+      aspect: { value: 1 },
+      intensity: { value: 0 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      uniform sampler2D tDiffuse;
+      uniform vec3 sunNdc;
+      uniform float aspect, intensity;
+
+      float apertureGhost(vec2 offset, float radius) {
+        vec2 p = abs(offset / radius);
+        float hexagon = max(p.x, dot(p, vec2(0.5, 0.866)));
+        float d = mix(hexagon, length(p), 0.38);
+        return (1. - smoothstep(0.55, 1.10, d)) * (0.8 + 0.2 * smoothstep(0.45, 0.8, d));
+      }
+
+      float softGhost(vec2 offset, float radius) {
+        vec2 p = offset / radius;
+        return exp(-2. * dot(p, p));
+      }
+
+      void main() {
+        vec4 scene = texture2D(tDiffuse, vUv);
+        vec2 scale = vec2(aspect, 1.);
+        vec2 source = sunNdc.xy * 0.5 * scale;
+        vec2 p = (vUv - 0.5) * scale;
+        vec2 axis = -source;
+
+        vec3 flare = vec3(0.14, 0.17, 0.052) * apertureGhost(p - (source + 0.30 * axis), 0.030);
+        flare += vec3(0.098, 0.064, 0.058) * apertureGhost(p - (source + 0.52 * axis), 0.019);
+        flare += vec3(0.10, 0.075, 0.033) * softGhost(p - (source + 1.22 * axis), 0.008);
+        flare += vec3(0.075, 0.05, 0.016) * softGhost(p - (source + 1.32 * axis), 0.006);
+        flare += vec3(0.031, 0.036, 0.093) * softGhost(p - (source + 1.50 * axis), 0.112);
+        flare += vec3(0.038, 0.067, 0.025) * apertureGhost(p - (source + 1.63 * axis), 0.063);
+        flare += vec3(0.019, 0.127, 0.082) * softGhost(p - (source + 1.67 * axis), 0.029);
+        flare += vec3(0.101, 0.061, 0.015) * apertureGhost(p - (source + 1.94 * axis), 0.026);
+        flare += vec3(0.018, 0.069, 0.057) * softGhost(p - (source + 2.17 * axis), 0.043);
+
+        gl_FragColor = vec4(scene.rgb + (1. - scene.rgb) * flare * intensity, scene.a);
+      }
+    `,
+  };
+}
+
+export function updateSolarLensFlare(
+  uniforms: ReturnType<typeof createSolarLensFlareShader>["uniforms"],
+  sunPosition: THREE.Vector3,
+  camera: THREE.PerspectiveCamera,
+  opacity: number,
+): boolean {
+  uniforms.intensity.value = 0;
+  if (opacity <= 0.005) return false;
+
+  camera.updateMatrixWorld();
+  const projected = uniforms.sunNdc.value.copy(sunPosition).project(camera);
+  if (Math.abs(projected.z) > 1) return false;
+
+  const edge = Math.max(Math.abs(projected.x), Math.abs(projected.y));
+  uniforms.aspect.value = camera.aspect;
+  uniforms.intensity.value = opacity * (1 - THREE.MathUtils.smoothstep(edge, 0.86, 1));
+  return uniforms.intensity.value > 0.005;
 }
 
 /**
@@ -172,8 +290,8 @@ export function configureObservatoryRenderer(renderer: THREE.WebGLRenderer): voi
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.03;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  renderer.setClearColor(0x000000, 1);
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.setClearColor(0x000000, 0);
 }
 
 /**
@@ -220,6 +338,18 @@ export function computeBlackHolePostProcessMix(rawAlpha: number): BlackHolePostP
     bloomStrength: 0.48 * t,
     coreLightIntensity: 1.65 * t,
     gradeIntensity: t,
+  };
+}
+
+/** Keeps the sunlit crescent exposed while letting Saturn's night side fall into shadow. */
+export function computeSaturnPostProcessMix(visibility: number) {
+  const weight = THREE.MathUtils.clamp(visibility, 0, 1);
+  return {
+    weight,
+    environmentScale: THREE.MathUtils.lerp(1, 0.24, weight),
+    fillScale: THREE.MathUtils.lerp(1, 0.12, weight),
+    bloomStrength: 0.1 * weight,
+    sunIntensity: THREE.MathUtils.lerp(2.85, 2.6, weight),
   };
 }
 
@@ -501,13 +631,39 @@ export function polishLoadedModel(
           }
         }
       } else if (kind === "planetaria") {
-        if (mat.name === "saturn1_A") {
+        const isMoon = mat.name === "Mimas" || mat.name === "Enceladus";
+        if (mat.name === "saturn1_A" || isMoon) {
           mat.side = THREE.FrontSide;
+          // Use the surface texture for a faint reflected-light fill.
+          mat.emissiveMap = mat.map;
+          mat.emissive.copy(mat.color);
+          mat.emissiveIntensity = isMoon ? 0.085 : 0.065;
         } else if (mat.name === "saturn2_B") {
           mat.side = THREE.DoubleSide;
           mat.transparent = true;
           mat.depthWrite = false;
-        } else if (mat.name === "saturn2_A" || mat.name === "Mimas" || mat.name === "Enceladus") {
+          mat.onBeforeCompile = (shader) => {
+            shader.fragmentShader = shader.fragmentShader
+              .replace(
+                "#include <shadowmap_pars_fragment>",
+                "#include <shadowmap_pars_fragment>\n#include <shadowmask_pars_fragment>",
+              )
+              .replace(
+                "#include <lights_fragment_begin>",
+                `#include <lights_fragment_begin>
+                 #if NUM_DIR_LIGHTS > 0
+                   // The solar light casts shadows and is first in the directional light array.
+                   DirectionalLight polarisRingSun = directionalLights[0];
+                   float incidence = max(-dot(geometryNormal, polarisRingSun.direction), 0.0);
+                   float forwardScatter = 0.28 + 0.5 * pow(max(
+                     -dot(geometryViewDir, polarisRingSun.direction), 0.0), 2.0);
+                   vec3 polarisRingBacklight = polarisRingSun.color * getShadowMask();
+                   reflectedLight.directDiffuse += diffuseColor.rgb * polarisRingBacklight
+                     * incidence * forwardScatter;
+                 #endif`,
+              );
+          };
+        } else if (mat.name === "saturn2_A") {
           mat.side = THREE.FrontSide;
         }
       } else if (kind === "black-hole") {
@@ -571,23 +727,6 @@ export function polishLoadedModel(
           mat.color.setRGB(0.95, 0.56, 0.18);
           mat.emissive.setRGB(0.95, 0.48, 0.12);
           mat.emissiveIntensity = 0.55;
-        }
-      } else if (kind === "sun") {
-        mat.metalness = 0;
-        mat.roughness = 1.0;
-        if (mat.name === "material_1") {
-          if (mat instanceof THREE.MeshPhysicalMaterial) {
-            mat.transmission = 0;
-          }
-          mat.side = THREE.FrontSide;
-          mat.transparent = true;
-          mat.depthWrite = false;
-          mat.blending = THREE.AdditiveBlending;
-          mat.opacity = 0.85;
-          mat.emissiveIntensity = 2.4;
-        } else {
-          mat.side = THREE.FrontSide;
-          mat.emissiveIntensity = 4.2;
         }
       }
     }
@@ -700,10 +839,6 @@ export function polishLoadedModel(
         } else if (singleMat?.name === "ring" || singleMat?.name === "ring2") {
           child.renderOrder = 2;
         }
-      } else if (kind === "sun") {
-        child.castShadow = false;
-        child.receiveShadow = false;
-        child.renderOrder = singleMat?.name === "material_1" ? 2 : 1;
       }
     }
 
@@ -725,8 +860,8 @@ export function applyBodyDragRotation(
   yaw: THREE.Quaternion,
   pitch: THREE.Quaternion,
 ): void {
-  if (body === "earth") {
-    // Local yaw follows the tilted polar axis, just like Earth's ambient spin.
+  if (body === "earth" || body === "planetaria") {
+    // Local yaw preserves the tilted polar axis used by the ambient spin.
     orientation.multiply(yaw).normalize();
   } else {
     orientation.premultiply(yaw).premultiply(pitch).normalize();
@@ -760,12 +895,14 @@ export function buildNormalizedModelGroup(
   let scaleAnchor: THREE.Object3D = rawRoot;
   let pivotAnchor: THREE.Object3D = rawRoot;
 
+  let saturnRing: THREE.Object3D | undefined;
+
   if (kind === "earth") {
     scaleAnchor = rawRoot.getObjectByName("EarthSurface") ?? rawRoot;
     pivotAnchor = scaleAnchor;
   } else if (kind === "planetaria") {
-    scaleAnchor =
-      findObjectByNames(rawRoot, ["Saturn2_B_saturn2_B_0", "Saturn2_B", "Saturn1_A"]) ?? rawRoot;
+    saturnRing = findObjectByNames(rawRoot, ["Saturn2_B_saturn2_B_0", "Saturn2_B"]);
+    scaleAnchor = saturnRing ?? rawRoot.getObjectByName("Saturn1_A") ?? rawRoot;
     pivotAnchor = findObjectByNames(rawRoot, ["Saturn1_A", "0"]) ?? scaleAnchor;
   } else if (kind === "black-hole") {
     scaleAnchor =
@@ -797,6 +934,12 @@ export function buildNormalizedModelGroup(
   const scaledHolder = new THREE.Group();
   scaledHolder.add(rawRoot);
   scaledHolder.scale.setScalar(scale);
+  if (saturnRing) {
+    // The exported ring is in its local XY plane. Align its normal with the spin axis.
+    const ringRotation = saturnRing.getWorldQuaternion(new THREE.Quaternion());
+    const ringNormal = new THREE.Vector3(0, 0, 1).applyQuaternion(ringRotation);
+    scaledHolder.quaternion.setFromUnitVectors(ringNormal, new THREE.Vector3(0, 1, 0));
+  }
 
   const spinTarget = new THREE.Group();
   spinTarget.add(scaledHolder);

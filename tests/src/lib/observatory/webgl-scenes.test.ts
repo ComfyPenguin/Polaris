@@ -2,10 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   PARTICLE_STRIDE_FLOATS,
   SCENE_MODEL_PATHS,
-  WARP_STRIDE_FLOATS,
   type WebglSceneKind,
   computeEarthIntroProgress,
   computeIntroJourneyState,
+  computeSaturnArrivalPosition,
+  computeSolarAppearance,
   computeNormalizedModelScale,
   computeResponsiveStageLayout,
   computeScrollJourneyState,
@@ -16,8 +17,6 @@ import {
   generateNebulaData,
   generatePlanetData,
   generateSceneData,
-  generateStarfieldData,
-  generateWarpStreaksData,
   getEffectiveAnisotropy,
   getModelUrlForScene,
   getSceneSpinDirection,
@@ -38,17 +37,6 @@ function assertValidBuffer(data: Float32Array, allowEmpty = false) {
 }
 
 describe("WebGL 3D procedural scenes", () => {
-  it("generates deterministic finite starfield buffers and lowers count for mobile profile", () => {
-    const highA = generateStarfieldData("high");
-    const highB = generateStarfieldData("high");
-    const mobile = generateStarfieldData("mobile");
-
-    assertValidBuffer(highA);
-    assertValidBuffer(mobile);
-    expect(highA).toEqual(highB);
-    expect(mobile.length).toBeLessThan(highA.length);
-  });
-
   it("generates all five 3D scenes with non-empty core particles and reduced mobile budgets", () => {
     const scenes: WebglSceneKind[] = ["earth", "planetaria", "galaxias", "nebulosas", "cumulos"];
 
@@ -108,64 +96,72 @@ describe("WebGL 3D procedural scenes", () => {
     expect(computeEarthIntroProgress(0.5, 0)).toBe(1);
   });
 
-  it("generates deterministic finite interstellar warp streak pairs for high and mobile profiles", () => {
-    const highA = generateWarpStreaksData("high");
-    const highB = generateWarpStreaksData("high");
-    const mobile = generateWarpStreaksData("mobile");
-
-    expect(highA.length).toBeGreaterThan(0);
-    expect(highA.length % (WARP_STRIDE_FLOATS * 2)).toBe(0);
-    expect(highA).toEqual(highB);
-
-    expect(mobile.length).toBeGreaterThan(0);
-    expect(mobile.length % (WARP_STRIDE_FLOATS * 2)).toBe(0);
-    expect(mobile.length).toBeLessThan(highA.length);
-
-    let nonFiniteCount = 0;
-    for (let i = 0; i < highA.length; i++) {
-      if (!Number.isFinite(highA[i])) nonFiniteCount++;
-    }
-    expect(nonFiniteCount).toBe(0);
-
-    let minRadius = Infinity;
-    let maxBrightness = 0;
-    for (let i = 0; i < highA.length; i += WARP_STRIDE_FLOATS) {
-      const r = Math.hypot(highA[i]!, highA[i + 1]!);
-      if (r < minRadius) minRadius = r;
-      const brightness = highA[i + 8]!;
-      if (brightness > maxBrightness) maxBrightness = brightness;
-    }
-    expect(minRadius).toBeGreaterThanOrEqual(4.0);
-    expect(maxBrightness).toBeLessThanOrEqual(0.6);
-  });
-
-  it("transitions smoothly from Earth pull-back through interstellar warp onto Saturn (Planetario)", () => {
+  it("pulls back from Earth and approaches Saturn with a fixed field of view", () => {
     const start = computeIntroJourneyState(0);
     expect(start.earthAlpha).toBe(1);
     expect(start.earthZOffset).toBe(0);
-    expect(start.warpIntensity).toBe(0);
     expect(start.saturnAlpha).toBe(0);
 
-    const midWarp = computeIntroJourneyState(0.52);
-    expect(midWarp.warpIntensity).toBeGreaterThan(0.65);
-    expect(midWarp.earthZOffset).toBeLessThan(-15);
-    expect(midWarp.fovRad).toBeGreaterThan(0.82);
-    expect(midWarp.fovRad).toBeLessThan(0.98);
-    expect(midWarp.warpTravel).toBeGreaterThan(0);
+    const cruise = computeIntroJourneyState(0.52);
+    expect(cruise.earthZOffset).toBeLessThan(-15);
+    expect(cruise.fovRad).toBe(start.fovRad);
 
     const end = computeIntroJourneyState(1);
     expect(end.earthAlpha).toBe(0);
-    expect(end.warpIntensity).toBe(0);
     expect(end.saturnAlpha).toBe(1);
-    expect(end.saturnZOffset).toBe(0);
+    expect(end.saturnArrival).toBe(1);
     expect(end.fovRad).toBeCloseTo(0.768, 3);
 
     const reducedMid = computeIntroJourneyState(0.52, true);
-    expect(reducedMid.warpIntensity).toBe(0);
     expect(reducedMid.earthZOffset).toBe(0);
-    expect(reducedMid.saturnZOffset).toBe(0);
+    expect(reducedMid.saturnArrival).toBe(1);
     expect(reducedMid.fovRad).toBeCloseTo(0.768, 5);
     expect(reducedMid.earthAlpha + reducedMid.saturnAlpha).toBeGreaterThan(0.9);
+  });
+
+  it("settles the solar glare and dims the disc continuously before reaching Saturn", () => {
+    const earth = computeSolarAppearance(0, 1);
+    const transit = computeSolarAppearance(0.5, 1);
+    const approach = computeSolarAppearance(0.95, 1);
+    const saturn = computeSolarAppearance(1, 1);
+
+    expect(earth).toEqual({ opacity: 1, lensLook: 1, ghostOpacity: 1 });
+    expect(transit.lensLook).toBeGreaterThan(saturn.lensLook);
+    expect(transit.lensLook).toBeLessThan(earth.lensLook);
+    expect(transit.ghostOpacity).toBe(0);
+    expect(transit.opacity).toBeLessThan(earth.opacity);
+    expect(transit.opacity).toBeGreaterThan(saturn.opacity);
+    expect(approach).toEqual(saturn);
+    expect(computeSolarAppearance(1, 0).opacity).toBe(0);
+  });
+
+  it("brings Saturn forward from behind the camera and outside the right edge", () => {
+    for (const aspect of [16 / 9, 390 / 844]) {
+      const layout = computeResponsiveStageLayout(aspect);
+      const cameraZ = layout.saturnDist;
+      const start = computeSaturnArrivalPosition(
+        layout,
+        cameraZ,
+        computeIntroJourneyState(0.61).saturnArrival,
+      );
+      const mid = computeSaturnArrivalPosition(
+        layout,
+        cameraZ,
+        computeIntroJourneyState(0.78).saturnArrival,
+      );
+      const end = computeSaturnArrivalPosition(
+        layout,
+        cameraZ,
+        computeIntroJourneyState(1).saturnArrival,
+      );
+
+      expect(start[2] - 4.55 * layout.saturnScale).toBeGreaterThan(cameraZ);
+      expect(start[0]).toBeGreaterThan(mid[0]);
+      expect(mid[0]).toBeGreaterThan(end[0]);
+      expect(mid[2]).toBeLessThan(cameraZ);
+      expect(mid[2]).toBeGreaterThan(end[2]);
+      expect(end).toEqual(layout.saturnPos);
+    }
   });
 
   it("rotates the spiral galaxy in reverse so its spiral arms trail naturally", () => {
@@ -173,7 +169,6 @@ describe("WebGL 3D procedural scenes", () => {
     expect(getSceneSpinDirection("planetaria")).toBe(1);
     expect(getSceneSpinDirection("earth")).toBe(1);
     expect(getSceneSpinDirection("black-hole")).toBe(1);
-    expect(getSceneSpinDirection("sun")).toBe(1);
   });
 
   it("maps WebGL scenes to optimized GLB asset URLs and computes safe normalization scales", () => {
@@ -181,13 +176,12 @@ describe("WebGL 3D procedural scenes", () => {
     expect(SCENE_MODEL_PATHS.planetaria).toBe("/models/saturn.glb");
     expect(SCENE_MODEL_PATHS.galaxias).toBe("/models/galaxy.glb");
     expect(SCENE_MODEL_PATHS["black-hole"]).toBe("/models/black-hole.glb");
-    expect(SCENE_MODEL_PATHS.sun).toBe("/models/sun.glb");
+    expect(SCENE_MODEL_PATHS).not.toHaveProperty("sun");
 
     expect(getModelUrlForScene("earth")).toBe("/models/earth.glb");
     expect(getModelUrlForScene("planetaria")).toBe("/models/saturn.glb");
     expect(getModelUrlForScene("galaxias")).toBe("/models/galaxy.glb");
     expect(getModelUrlForScene("black-hole")).toBe("/models/black-hole.glb");
-    expect(getModelUrlForScene("sun")).toBe("/models/sun.glb");
     expect(getModelUrlForScene("nebulosas")).toBeNull();
     expect(getModelUrlForScene("cumulos")).toBeNull();
 
@@ -236,7 +230,7 @@ describe("WebGL 3D procedural scenes", () => {
     }
   });
 
-  it("computes off-center responsive stage layouts keeping Saturn rings unclipped and Sun in upper-left", () => {
+  it("frames Saturn close to the right edge and keeps the Sun in the upper-left", () => {
     const fovRad = 0.768;
     const tanHalfFov = Math.tan(fovRad / 2);
 
@@ -250,13 +244,10 @@ describe("WebGL 3D procedural scenes", () => {
       expect(layout.saturnPos[0]).toBeGreaterThan(0);
       expect(layout.blackHolePos[0]).toBeLessThan(0);
 
-      // Saturn's outer rings fit cleanly within horizontal frustum bounds with margin
-      const saturnRingHalfWidth = 4.55 * layout.saturnScale;
-      const saturnFrustumHalfWidth = layout.saturnDist * tanHalfFov * aspect;
-      expect(layout.saturnPos[0] + saturnRingHalfWidth).toBeLessThan(saturnFrustumHalfWidth);
-      expect(Math.abs(layout.saturnPos[0] - saturnRingHalfWidth)).toBeLessThan(
-        saturnFrustumHalfWidth,
-      );
+      const saturnHalfHeight = layout.saturnDist * tanHalfFov;
+      expect(layout.saturnPos[0] / (saturnHalfHeight * aspect)).toBeGreaterThan(0.35);
+      expect(layout.saturnPos[1] / saturnHalfHeight).toBeLessThan(-0.3);
+      expect((4.55 * layout.saturnScale) / saturnHalfHeight).toBeGreaterThan(1.5);
 
       // Distant Sun projects cleanly into upper-left sky on both desktop and mobile
       const depthFromSaturn = layout.saturnDist - layout.sunPos[2];
@@ -271,32 +262,26 @@ describe("WebGL 3D procedural scenes", () => {
     }
   });
 
-  it("computes continuous reversible scroll journey between Saturn and Black Hole", () => {
+  it("keeps the field of view fixed throughout the round trip from Saturn to the black hole", () => {
     const start = computeScrollJourneyState(0);
     expect(start.saturnAlpha).toBe(1);
     expect(start.blackHoleAlpha).toBe(0);
     expect(start.sunAlpha).toBe(1);
-    expect(start.warpIntensity).toBe(0);
     expect(start.saturnZOffset).toBe(0);
 
-    const quarter = computeScrollJourneyState(0.25);
     const mid = computeScrollJourneyState(0.5);
-    const threeQuarters = computeScrollJourneyState(0.75);
-    expect(mid.warpIntensity).toBeGreaterThan(0.6);
     expect(mid.saturnAlpha).toBeLessThan(0.1);
-    expect(quarter.warpTravel).toBeLessThan(mid.warpTravel);
-    expect(mid.warpTravel).toBeLessThan(threeQuarters.warpTravel);
+    expect(mid.fovRad).toBe(start.fovRad);
     expect(computeScrollJourneyState(0.5)).toEqual(mid);
 
     const end = computeScrollJourneyState(1);
     expect(end.saturnAlpha).toBe(0);
     expect(end.blackHoleAlpha).toBe(1);
     expect(end.sunAlpha).toBe(0);
-    expect(end.warpIntensity).toBe(0);
     expect(end.blackHoleZOffset).toBe(0);
+    expect(end.fovRad).toBe(start.fovRad);
 
     const reduced = computeScrollJourneyState(0.5, true);
-    expect(reduced.warpIntensity).toBe(0);
     expect(reduced.saturnZOffset).toBe(0);
     expect(reduced.blackHoleZOffset).toBe(0);
   });
@@ -315,7 +300,19 @@ describe("WebGL 3D procedural scenes", () => {
     expect(sunDir[2]).toBeGreaterThan(0);
   });
 
-  it("gates model downloads progressively so only Earth+Sun load at startup", () => {
+  it("lights Saturn along the full planet-to-Sun vector on desktop and mobile", () => {
+    for (const aspect of [16 / 9, 390 / 844]) {
+      const { sunPos, saturnPos } = computeResponsiveStageLayout(aspect);
+      const offset = sunPos.map((coordinate, axis) => coordinate - saturnPos[axis]!);
+      const distance = Math.hypot(...offset);
+      const sunDir = computeSunLightDirection(sunPos, saturnPos, 0, 1);
+      sunDir.forEach((component, axis) => {
+        expect(component).toBeCloseTo(offset[axis]! / distance, 6);
+      });
+    }
+  });
+
+  it("gates model downloads progressively so only Earth loads at startup", () => {
     const opening = {
       introProgress: 0,
       scrollProgress: 0,
@@ -323,7 +320,6 @@ describe("WebGL 3D procedural scenes", () => {
       blackHoleRequested: false,
     };
     expect(shouldStartLoadingScene("earth", opening)).toBe(true);
-    expect(shouldStartLoadingScene("sun", opening)).toBe(true);
     expect(shouldStartLoadingScene("planetaria", opening)).toBe(false);
     expect(shouldStartLoadingScene("black-hole", opening)).toBe(false);
 

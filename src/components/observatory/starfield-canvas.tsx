@@ -15,6 +15,7 @@ import {
   buildNormalizedModelGroup,
   computeBlackHolePostProcessMix,
   computeEarthPostProcessMix,
+  computeSaturnPostProcessMix,
   createEarthGradeShader,
   configureObservatoryRenderer,
   createBlackHoleGradeShader,
@@ -22,25 +23,24 @@ import {
   createObservatoryLights,
   createSpaceEnvironmentTexture,
   createStarSpriteTexture,
-  createSunGlowSpriteTexture,
+  createSolarDisc,
+  createSolarLensFlareShader,
   disposeObjectTree,
   setGroupOpacity,
   updateModelSunDirection,
   updateObservatorySunLight,
+  updateSolarLensFlare,
 } from "@/lib/observatory/three-stage";
 import {
-  PARTICLE_STRIDE_FLOATS,
   type ResponsiveStageLayout,
   type SceneQuality,
-  WARP_STRIDE_FLOATS,
-  WARP_TUNNEL_DEPTH,
   type WebglSceneKind,
   computeIntroJourneyState,
   computeResponsiveStageLayout,
+  computeSaturnArrivalPosition,
+  computeSolarAppearance,
   computeScrollJourneyState,
   computeSunLightDirection,
-  generateStarfieldData,
-  generateWarpStreaksData,
   getEffectiveAnisotropy,
   getModelUrlForScene,
   getSceneSpinDirection,
@@ -76,7 +76,6 @@ export interface PolarisStageTelemetry {
   readonly requestedModels: readonly WebglSceneKind[];
   readonly introProgress: number;
   readonly scrollProgress: number;
-  readonly warpIntensity: number;
   readonly bodies: Record<DraggableBodyKind, PolarisBodyTelemetry>;
 }
 
@@ -84,123 +83,6 @@ declare global {
   interface Window {
     __POLARIS_STAGE_STATE__?: PolarisStageTelemetry;
   }
-}
-
-const WARP_VERTEX_SHADER = `
-  attribute vec3 aWarpColor;
-  attribute vec3 aWarpMeta;
-
-  uniform float uTravel;
-  uniform float uWarp;
-  uniform float uDepth;
-
-  varying vec4 vWarpColor;
-
-  void main() {
-    float zLocal = mod(position.z + uTravel * aWarpMeta.x, uDepth);
-    float fade = smoothstep(0.0, 12.0, zLocal) * (1.0 - smoothstep(uDepth - 10.0, uDepth, zLocal));
-    float streakLen = (0.35 + 3.6 * uWarp) * aWarpMeta.x;
-    float zCam = -uDepth + 3.0 + zLocal - aWarpMeta.y * streakLen;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position.xy, zCam, 1.0);
-    float tailAtten = 1.0 - aWarpMeta.y;
-    vWarpColor = vec4(aWarpColor, aWarpMeta.z * uWarp * fade * tailAtten * 0.72);
-  }
-`;
-
-const WARP_FRAGMENT_SHADER = `
-  varying vec4 vWarpColor;
-
-  void main() {
-    gl_FragColor = vWarpColor;
-  }
-`;
-
-function createBackgroundStarfield(
-  quality: SceneQuality,
-  starTexture: THREE.Texture | null,
-): THREE.Points {
-  const packed = generateStarfieldData(quality);
-  const count = packed.length / PARTICLE_STRIDE_FLOATS;
-  const positions = new Float32Array(count * 3);
-  const colors = new Float32Array(count * 3);
-
-  for (let i = 0; i < count; i++) {
-    const src = i * PARTICLE_STRIDE_FLOATS;
-    const dst = i * 3;
-    const alpha = packed[src + 6] ?? 0.6;
-    positions[dst] = packed[src]!;
-    positions[dst + 1] = packed[src + 1]!;
-    positions[dst + 2] = packed[src + 2]!;
-    colors[dst] = packed[src + 3]! * alpha;
-    colors[dst + 1] = packed[src + 4]! * alpha;
-    colors[dst + 2] = packed[src + 5]! * alpha;
-  }
-
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-  geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-
-  const material = new THREE.PointsMaterial({
-    size: 0.34,
-    map: starTexture ?? undefined,
-    vertexColors: true,
-    transparent: true,
-    opacity: 0.92,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    sizeAttenuation: true,
-  });
-
-  return new THREE.Points(geometry, material);
-}
-
-function createWarpStreaksObject(
-  quality: SceneQuality,
-  uniforms: {
-    uTravel: { value: number };
-    uWarp: { value: number };
-    uDepth: { value: number };
-  },
-): THREE.LineSegments {
-  const packed = generateWarpStreaksData(quality);
-  const count = packed.length / WARP_STRIDE_FLOATS;
-  const positions = new Float32Array(count * 3);
-  const colors = new Float32Array(count * 3);
-  const meta = new Float32Array(count * 3);
-
-  for (let i = 0; i < count; i++) {
-    const src = i * WARP_STRIDE_FLOATS;
-    const dst = i * 3;
-    positions[dst] = packed[src]!;
-    positions[dst + 1] = packed[src + 1]!;
-    positions[dst + 2] = packed[src + 2]!;
-    colors[dst] = packed[src + 3]!;
-    colors[dst + 1] = packed[src + 4]!;
-    colors[dst + 2] = packed[src + 5]!;
-    meta[dst] = packed[src + 6]!;
-    meta[dst + 1] = packed[src + 7]!;
-    meta[dst + 2] = packed[src + 8]!;
-  }
-
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-  geometry.setAttribute("aWarpColor", new THREE.BufferAttribute(colors, 3));
-  geometry.setAttribute("aWarpMeta", new THREE.BufferAttribute(meta, 3));
-
-  const material = new THREE.ShaderMaterial({
-    vertexShader: WARP_VERTEX_SHADER,
-    fragmentShader: WARP_FRAGMENT_SHADER,
-    uniforms,
-    transparent: true,
-    depthWrite: false,
-    depthTest: false,
-    blending: THREE.AdditiveBlending,
-  });
-
-  const lines = new THREE.LineSegments(geometry, material);
-  lines.frustumCulled = false;
-  lines.visible = false;
-  return lines;
 }
 
 function lerpScalar(a: number, b: number, t: number): number {
@@ -214,7 +96,7 @@ function smoothstep01(edge0: number, edge1: number, x: number): number {
 
 /**
  * Shared 3D WebGL stage rendering the continuous journey from Earth orbit (with distant Sun
- * and night-only city lights) through Saturn (`Planetario`) and scrollable transition into the
+ * and night-only city lights) through Saturn (`Planetario`) and onward into the
  * Black Hole (`Cielo profundo`), with body-only centered drag rotation and staged loading.
  */
 export function StarfieldCanvas({
@@ -266,7 +148,7 @@ export function StarfieldCanvas({
     try {
       renderer = new THREE.WebGLRenderer({
         canvas,
-        alpha: false,
+        alpha: true,
         antialias: true,
         powerPreference: "high-performance",
       });
@@ -308,41 +190,23 @@ export function StarfieldCanvas({
     const earthShader = createEarthGradeShader();
     const earthGradePass = new ShaderPass(new THREE.ShaderMaterial(earthShader));
     const earthUniforms = earthShader.uniforms;
+    const solarFlare = createSolarLensFlareShader();
+    const solarFlarePass = new ShaderPass(new THREE.ShaderMaterial(solarFlare));
     composer.addPass(renderPass);
     composer.addPass(bloomPass);
     composer.addPass(outputPass);
     composer.addPass(gradePass);
     composer.addPass(earthGradePass);
+    composer.addPass(solarFlarePass);
 
     const lights = createObservatoryLights(scene);
+    const baseHemiIntensity = lights.hemiLight.intensity;
+    const baseRimIntensity = lights.rimLight.intensity;
 
     const starTexture = createStarSpriteTexture();
-    const starfieldPoints = createBackgroundStarfield(quality, starTexture);
-    scene.add(starfieldPoints);
 
-    const warpUniforms = {
-      uTravel: { value: 0 },
-      uWarp: { value: 0 },
-      uDepth: { value: WARP_TUNNEL_DEPTH },
-    };
-    const warpLines = createWarpStreaksObject(quality, warpUniforms);
-    camera.add(warpLines);
-
-    // Distant solar anchor holding lightweight glow sprite immediately + loaded sun.glb when ready
-    const sunRoot = new THREE.Group();
-    const sunGlowTex = createSunGlowSpriteTexture();
-    const sunSpriteMat = new THREE.SpriteMaterial({
-      map: sunGlowTex ?? undefined,
-      color: 0xffebc2,
-      transparent: true,
-      opacity: 0.88,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const sunGlowSprite = new THREE.Sprite(sunSpriteMat);
-    sunGlowSprite.scale.set(4.6, 4.6, 1);
-    sunRoot.add(sunGlowSprite);
-    scene.add(sunRoot);
+    const sunDisc = createSolarDisc();
+    scene.add(sunDisc);
 
     const loader = createObservatoryGltfLoader();
     const loadedModels = new Map<WebglSceneKind, LoadedSceneEntry>();
@@ -358,7 +222,7 @@ export function StarfieldCanvas({
     // Per-body base orientations applied to spinTarget so every body rotates in place around its center
     const userQuaternions: Record<DraggableBodyKind, THREE.Quaternion> = {
       earth: new THREE.Quaternion().setFromEuler(new THREE.Euler(0.16, 0.45, 0.1)),
-      planetaria: new THREE.Quaternion().setFromEuler(new THREE.Euler(0.28, -0.44, 0.06)),
+      planetaria: new THREE.Quaternion().setFromEuler(new THREE.Euler(0.36, -0.44, -0.28)),
       "black-hole": new THREE.Quaternion().setFromEuler(new THREE.Euler(0.16, 0.44, -0.06)),
     };
     const spinAngles: Record<DraggableBodyKind, number> = {
@@ -366,7 +230,6 @@ export function StarfieldCanvas({
       planetaria: 0,
       "black-hole": 0,
     };
-    let sunSpinAngle = 0;
 
     let disposed = false;
 
@@ -382,12 +245,7 @@ export function StarfieldCanvas({
           const entry = buildNormalizedModelGroup(gltf.scene, kind, starTexture, anisotropy);
           loadedModels.set(kind, entry);
           loadedModelUrls[kind] = url;
-          if (kind === "sun") {
-            entry.pivot.visible = true;
-            sunRoot.add(entry.pivot);
-          } else {
-            scene.add(entry.pivot);
-          }
+          scene.add(entry.pivot);
           stateRef.current.needsRender = true;
 
           if (kind === "earth") {
@@ -411,9 +269,7 @@ export function StarfieldCanvas({
       loadFromUrl(kind, modelUrl);
     };
 
-    // Requirement 5: load Earth + distant Sun first; Saturn preloads right after Earth arrives
     ensureSceneModel("earth");
-    ensureSceneModel("sun");
 
     let currentLayout: ResponsiveStageLayout = computeResponsiveStageLayout(1.6);
 
@@ -627,20 +483,16 @@ export function StarfieldCanvas({
         spinAngles.earth += dt * 0.045;
         spinAngles.planetaria += dt * 0.07;
         spinAngles["black-hole"] += dt * 0.08;
-        sunSpinAngle += dt * 0.035;
       }
 
       const saturnEntry = loadedModels.get("planetaria");
       const bhEntry = loadedModels.get("black-hole");
-      const sunEntry = loadedModels.get("sun");
 
-      let warpIntensity = 0;
       let sunAlpha = 1;
 
       if (s.isIntroActive) {
         const journey = computeIntroJourneyState(s.introProgress, s.reducedMotion);
         setCameraFovRad(journey.fovRad);
-        warpIntensity = journey.warpIntensity;
 
         const camZ = s.reducedMotion
           ? lerpScalar(
@@ -653,14 +505,10 @@ export function StarfieldCanvas({
             : lerpScalar(
                 layout.earthPullDist,
                 layout.saturnDist,
-                smoothstep01(0.38, 0.92, s.introProgress),
+                smoothstep01(0.42, 0.92, s.introProgress),
               );
         camera.position.set(0, 0, camZ);
         camera.lookAt(0, 0, 0);
-
-        warpUniforms.uTravel.value = journey.warpTravel;
-        warpUniforms.uWarp.value = journey.warpIntensity;
-        warpLines.visible = journey.warpIntensity > 0.005;
 
         const earthX = lerpScalar(
           layout.earthPos[0],
@@ -689,12 +537,9 @@ export function StarfieldCanvas({
           setGroupOpacity(earthEntry.pivot, journey.earthAlpha);
         }
 
+        const saturnPosition = computeSaturnArrivalPosition(layout, camZ, journey.saturnArrival);
         if (saturnEntry) {
-          saturnEntry.pivot.position.set(
-            layout.saturnPos[0],
-            layout.saturnPos[1],
-            layout.saturnPos[2] + journey.saturnZOffset,
-          );
+          saturnEntry.pivot.position.set(...saturnPosition);
           saturnEntry.pivot.scale.setScalar(layout.saturnScale);
           ambientSpinQuat.setFromAxisAngle(
             axisY,
@@ -710,20 +555,14 @@ export function StarfieldCanvas({
           bhEntry.pivot.visible = false;
         }
 
-        const useSaturnLightTarget = journey.saturnAlpha > 0.35;
-        if (useSaturnLightTarget) {
-          activeBodyTarget.set(
-            layout.saturnPos[0],
-            layout.saturnPos[1],
-            layout.saturnPos[2] + journey.saturnZOffset,
-          );
+        if (journey.saturnArrival > 0) {
+          activeBodyTarget.set(...saturnPosition);
         } else {
           activeBodyTarget.set(earthX, earthY, earthZ);
         }
       } else {
         const scroll = computeScrollJourneyState(s.scrollProgress, s.reducedMotion);
         setCameraFovRad(scroll.fovRad);
-        warpIntensity = scroll.warpIntensity;
         sunAlpha = scroll.sunAlpha;
 
         const camZ = lerpScalar(
@@ -733,10 +572,6 @@ export function StarfieldCanvas({
         );
         camera.position.set(0, 0, camZ);
         camera.lookAt(0, 0, 0);
-
-        warpUniforms.uTravel.value = scroll.warpTravel;
-        warpUniforms.uWarp.value = scroll.warpIntensity;
-        warpLines.visible = scroll.warpIntensity > 0.005;
 
         bodyAlphas.earth = 0;
         bodyAlphas.planetaria = scroll.saturnAlpha;
@@ -796,22 +631,22 @@ export function StarfieldCanvas({
       }
 
       // Update distant visual Sun & match key directional light to its apparent position
-      sunRoot.position.set(layout.sunPos[0], layout.sunPos[1], layout.sunPos[2]);
-      sunRoot.visible = sunAlpha > 0.01;
-      const sunScale = lerpScalar(layout.sunScale, layout.isMobile ? 0.9 : 1.7, bodyAlphas.earth);
-      sunGlowSprite.scale.set(sunScale * 8.5, sunScale * 8.5, 1);
-      sunSpriteMat.opacity = 0.92 * sunAlpha;
-      if (sunEntry) {
-        sunEntry.pivot.scale.setScalar(sunScale);
-        sunEntry.spinTarget.rotation.y = sunSpinAngle;
-        setGroupOpacity(sunEntry.pivot, sunAlpha);
-      }
+      sunDisc.position.set(layout.sunPos[0], layout.sunPos[1], layout.sunPos[2]);
+      const solarAppearance = computeSolarAppearance(s.introProgress, sunAlpha);
+      sunDisc.visible = solarAppearance.opacity > 0.01;
+      sunDisc.material.uniforms.uOpacity!.value = solarAppearance.opacity;
+      sunDisc.material.uniforms.uLensLook!.value = solarAppearance.lensLook;
 
+      const saturnMix = computeSaturnPostProcessMix(bodyAlphas.planetaria * (1 - bodyAlphas.earth));
       const dirTuple = computeSunLightDirection(
         layout.sunPos,
         [activeBodyTarget.x, activeBodyTarget.y, activeBodyTarget.z],
         bodyAlphas.earth,
+        saturnMix.weight,
       );
+      lights.keyLight.intensity = saturnMix.sunIntensity;
+      lights.hemiLight.intensity = baseHemiIntensity * saturnMix.fillScale;
+      lights.rimLight.intensity = baseRimIntensity * saturnMix.fillScale;
       sunDirVec.set(dirTuple[0], dirTuple[1], dirTuple[2]).normalize();
       updateObservatorySunLight(lights, sunDirVec, activeBodyTarget);
       if (earthEntry?.pivot.visible) {
@@ -819,7 +654,7 @@ export function StarfieldCanvas({
       }
 
       const bhMix = computeBlackHolePostProcessMix(bodyAlphas["black-hole"]);
-      scene.environmentIntensity = bhMix.envIntensity;
+      scene.environmentIntensity = bhMix.envIntensity * saturnMix.environmentScale;
       const earthMix = computeEarthPostProcessMix(bodyAlphas.earth);
       earthGradePass.enabled = Boolean(earthEntry) && bodyAlphas.earth > 0.005;
       gradePass.enabled = bhMix.gradeIntensity > 0.005;
@@ -833,10 +668,24 @@ export function StarfieldCanvas({
         );
       }
 
-      if (earthGradePass.enabled || gradePass.enabled) {
-        // Earth's zero-radius bloom uses the local image sample in its grading pass.
-        bloomPass.enabled = gradePass.enabled;
-        bloomPass.strength = bhMix.bloomStrength;
+      solarFlarePass.enabled = updateSolarLensFlare(
+        solarFlare.uniforms,
+        sunDisc.position,
+        camera,
+        solarAppearance.ghostOpacity,
+      );
+
+      // Earth's zero-radius bloom is handled by its grading pass.
+      bloomPass.strength = saturnMix.bloomStrength + bhMix.bloomStrength;
+      bloomPass.enabled = bloomPass.strength > 0.005;
+      bloomPass.radius = lerpScalar(0.36, 0.42, saturnMix.weight);
+      bloomPass.threshold = lerpScalar(0.92, 0.62, saturnMix.weight);
+      if (
+        earthGradePass.enabled ||
+        gradePass.enabled ||
+        solarFlarePass.enabled ||
+        bloomPass.enabled
+      ) {
         if (earthGradePass.enabled && earthEntry) {
           const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
           earthUniforms.earthCenter.value.copy(earthEntry.pivot.position).sub(camera.position);
@@ -854,14 +703,13 @@ export function StarfieldCanvas({
 
       window.__POLARIS_STAGE_STATE__ = {
         cameraPos: [camera.position.x, camera.position.y, camera.position.z],
-        sunWorldPos: [sunRoot.position.x, sunRoot.position.y, sunRoot.position.z],
+        sunWorldPos: [sunDisc.position.x, sunDisc.position.y, sunDisc.position.z],
         lightDir: [sunDirVec.x, sunDirVec.y, sunDirVec.z],
         loadedModels: [...loadedModels.keys()],
         loadedModelUrls: { ...loadedModelUrls },
         requestedModels: [...requestedKinds],
         introProgress: s.introProgress,
         scrollProgress: s.scrollProgress,
-        warpIntensity,
         bodies: {
           earth: {
             visible: Boolean(earthEntry?.pivot.visible),
@@ -920,16 +768,15 @@ export function StarfieldCanvas({
       canvas.removeEventListener("pointerup", onPointerUp);
       canvas.removeEventListener("pointercancel", onPointerCancel);
 
-      disposeObjectTree(starfieldPoints);
-      disposeObjectTree(warpLines);
-      sunSpriteMat.dispose();
-      sunGlowTex?.dispose();
+      sunDisc.material.dispose();
+      sunDisc.geometry.dispose();
       for (const entry of loadedModels.values()) {
         disposeObjectTree(entry.pivot);
       }
       loadedModels.clear();
       starTexture?.dispose();
       envRenderTarget.dispose();
+      solarFlarePass.dispose();
       earthGradePass.dispose();
       gradePass.dispose();
       outputPass.dispose();
@@ -943,10 +790,7 @@ export function StarfieldCanvas({
 
   if (webglUnsupported) {
     return (
-      <div
-        aria-hidden="true"
-        className={`pointer-events-none absolute inset-0 bg-black ${className}`}
-      />
+      <div aria-hidden="true" className={`pointer-events-none absolute inset-0 ${className}`} />
     );
   }
 

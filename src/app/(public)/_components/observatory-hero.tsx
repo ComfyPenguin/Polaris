@@ -16,6 +16,8 @@ const INTRO_DURATION_SECONDS = 5.4;
 const DEEP_SKY_DURATION_SECONDS = 2.8;
 type Stop = 0 | 1 | 2; // Earth, Saturn, deep sky
 
+const Galaxy = dynamic(() => import("@/components/observatory/galaxy"), { ssr: false });
+
 const DynamicStarfieldCanvas = dynamic(
   () => import("@/components/observatory/starfield-canvas").then((mod) => mod.StarfieldCanvas),
   { ssr: false },
@@ -32,7 +34,7 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 
 /**
  * Interactive Spanish observatory hero driving the continuous WebGL voyage:
- * Earth orbit -> interstellar starfield flight -> Saturn (Planetario) -> Black Hole (Cielo profundo).
+ * Earth orbit -> Saturn (Planetario) -> Black Hole (Cielo profundo).
  */
 export function ObservatoryHero() {
   const reducedMotion = useReducedMotion();
@@ -103,17 +105,17 @@ export function ObservatoryHero() {
     introProgress < 0.34
       ? "ÓRBITA BAJA · LIMBO TERRESTRE"
       : introProgress < 0.72
-        ? "TRÁNSITO INTERESTELAR · SALTO LUMÍNICO"
+        ? "TRÁNSITO INTERPLANETARIO"
         : "APROXIMACIÓN ORBITAL · SATURNO";
 
   const introTelemetryLabel =
     introProgress < 0.34
       ? "SECUENCIA DE ENTRADA · PULSO ORBITAL"
       : introProgress < 0.72
-        ? "VELOCIDAD RELATIVISTA · SISTEMA EXTERIOR"
+        ? "RUMBO A SATURNO · SISTEMA SOLAR EXTERIOR"
         : "RA 23h 14m · DEC -06° 42′ · PLANETARIO";
 
-  const isPeakIntroWarp = !reducedMotion && introProgress > 0.32 && introProgress < 0.92;
+  const isCruisingToSaturn = !reducedMotion && introProgress > 0.32 && introProgress < 0.92;
   const scrollCopyOpacity =
     scrollProgress < 0.5
       ? 1 - smoothstep(0.18, 0.36, scrollProgress)
@@ -131,6 +133,27 @@ export function ObservatoryHero() {
       className="relative bg-black"
     >
       <div className="relative h-dvh min-h-[600px] overflow-hidden">
+        <Galaxy
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0"
+          density={1.5}
+          glowIntensity={0.2}
+          flareIntensity={0}
+          starSpeed={0}
+          mouseRepulsion={false}
+          clickWarp={false}
+          hueShift={190}
+          starSize={0.3}
+          twinkleIntensity={0.16}
+          speed={0.02}
+          rotationSpeed={0}
+          layers={3}
+          mouseInteraction={false}
+          intro={false}
+          transparent={false}
+          disableAnimation={effectivePaused || reducedMotion}
+          dpr={1}
+        />
         {/* Shared 3D WebGL stage */}
         <div className="absolute inset-0">
           <DynamicStarfieldCanvas
@@ -144,10 +167,15 @@ export function ObservatoryHero() {
           />
         </div>
 
-        {/* Subtle editorial scrim keeping left/right typography crisp without washing black space */}
         <div
           aria-hidden="true"
-          className={`pointer-events-none absolute inset-0 ${isIntroActive ? "bg-[linear-gradient(90deg,rgba(0,0,0,0.55),transparent_65%)]" : "bg-[radial-gradient(ellipse_at_50%_55%,rgba(0,0,0,0.04)_0%,rgba(0,0,0,0.34)_68%,rgba(0,0,0,0.72)_100%)]"}`}
+          className="pointer-events-none absolute inset-0 bg-[linear-gradient(90deg,rgba(0,0,0,0.55),transparent_65%)] mask-[linear-gradient(180deg,transparent_24%,black_38%)]"
+          style={{ opacity: 1 - smoothstep(0.18, 0.82, scrollProgress) }}
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_55%,rgba(0,0,0,0.04)_0%,rgba(0,0,0,0.34)_68%,rgba(0,0,0,0.72)_100%)]"
+          style={{ opacity: smoothstep(0.18, 0.82, scrollProgress) }}
         />
 
         <div className="pointer-events-none relative z-10 mx-auto flex h-full max-w-7xl flex-col justify-between px-4 pt-20 pb-6 sm:px-8 sm:pt-24 sm:pb-8">
@@ -166,7 +194,7 @@ export function ObservatoryHero() {
             <div className="mt-24 mb-auto flex max-w-md flex-col items-start text-left sm:mt-20 md:my-auto md:pt-12">
               <div
                 className={`flex flex-col items-start transition-opacity duration-500 ${
-                  isPeakIntroWarp ? "pointer-events-none opacity-0" : "opacity-100"
+                  isCruisingToSaturn ? "pointer-events-none opacity-0" : "opacity-100"
                 }`}
               >
                 <h1 className="font-display text-foreground type-display text-3xl font-semibold sm:text-5xl">
@@ -314,18 +342,6 @@ export function ObservatoryHero() {
                   >
                     NASA · Black Marble 2016
                   </a>
-                </li>
-                <li>
-                  Sol:{" "}
-                  <a
-                    href="https://sketchfab.com/3d-models/sun-9ef1c68fbb944147bcfcc891d3912645"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-primary underline-offset-4 hover:underline"
-                  >
-                    SebastianSosnowski
-                  </a>{" "}
-                  (CC-BY-4.0)
                 </li>
                 <li>
                   Saturno:{" "}

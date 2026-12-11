@@ -39,6 +39,25 @@ vi.mock("@/components/observatory/starfield-canvas", () => ({
   ),
 }));
 
+vi.mock("@/components/observatory/galaxy", () => ({
+  default: (props: {
+    disableAnimation: boolean;
+    hueShift: number;
+    starSpeed: number;
+    twinkleIntensity: number;
+    mouseInteraction: boolean;
+  }) => (
+    <div
+      data-testid="mock-galaxy"
+      data-frozen={String(props.disableAnimation)}
+      data-hue={props.hueShift}
+      data-flight={props.starSpeed}
+      data-twinkle={props.twinkleIntensity}
+      data-interaction={String(props.mouseInteraction)}
+    />
+  ),
+}));
+
 function renderHero() {
   return render(
     <LiveAnnouncerProvider>
@@ -52,6 +71,38 @@ describe("ObservatoryHero", () => {
     mockUseReducedMotion.mockReturnValue(false);
     mockSearchParams.mockReturnValue(new URLSearchParams());
     delete process.env.NEXT_PUBLIC_OBSERVATORY_MODEL_SOURCE;
+  });
+
+  it("renders Galaxy as a gently twinkling backdrop without flight or pointer effects", async () => {
+    renderHero();
+    const galaxy = await screen.findByTestId("mock-galaxy");
+    expect(galaxy).toHaveAttribute("data-hue", "190");
+    expect(galaxy).toHaveAttribute("data-flight", "0");
+    expect(galaxy).toHaveAttribute("data-interaction", "false");
+    expect(Number(galaxy.dataset.twinkle)).toBeGreaterThan(0);
+    expect(Number(galaxy.dataset.twinkle)).toBeLessThan(0.3);
+    fireEvent.click(screen.getByRole("button", { name: "Pausar escena" }));
+    expect(galaxy).toHaveAttribute("data-frozen", "true");
+  });
+
+  it("passes the pause setting to the observatory scene", async () => {
+    renderHero();
+    const canvas = await screen.findByTestId("mock-starfield-canvas");
+    expect(canvas).toHaveAttribute("data-paused", "false");
+
+    fireEvent.click(screen.getByRole("button", { name: "Pausar escena" }));
+    expect(canvas).toHaveAttribute("data-paused", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Reanudar escena" }));
+    expect(canvas).toHaveAttribute("data-paused", "false");
+  });
+
+  it("requests a paused scene when reduced motion is enabled", async () => {
+    mockUseReducedMotion.mockReturnValue(true);
+    renderHero();
+    expect(await screen.findByTestId("mock-starfield-canvas")).toHaveAttribute(
+      "data-paused",
+      "true",
+    );
   });
 
   it("keeps Earth in orbit until entry and ignores scrolling", async () => {
@@ -99,7 +150,7 @@ describe("ObservatoryHero", () => {
     expect(screen.getByRole("button", { name: "Entrar al observatorio" })).toBeVisible();
   });
 
-  it("attributes Earth, Sun, and Saturn/Black Hole authors in the 3D credits popover", async () => {
+  it("attributes Earth and Saturn/Black Hole authors in the 3D credits popover", async () => {
     renderHero();
     await screen.findByTestId("mock-starfield-canvas");
 
@@ -112,7 +163,7 @@ describe("ObservatoryHero", () => {
       "href",
       "https://sketchfab.com/3d-models/earth-moon-8k-our-only-home-7d4d3a2df14c4b60a2b2e3546653f94a",
     );
-    expect(screen.getByText(/SebastianSosnowski/i)).toBeInTheDocument();
+    expect(screen.queryByText(/SebastianSosnowski/i)).not.toBeInTheDocument();
     expect(screen.getAllByText(/Nestaeric/i).length).toBe(2);
     expect(screen.getAllByText(/CC-BY-4\.0/i).length).toBeGreaterThan(0);
 

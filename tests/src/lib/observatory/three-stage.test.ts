@@ -2,7 +2,9 @@ import * as THREE from "three";
 import { describe, expect, it, vi } from "vitest";
 import {
   OBSERVATORY_ENV_INTENSITY,
-  TARGET_RADII,
+  createSolarDisc,
+  createSolarLensFlareShader,
+  updateSolarLensFlare,
   applyEarthNightTerminatorShader,
   applyBodyDragRotation,
   buildNormalizedModelGroup,
@@ -11,6 +13,7 @@ import {
   createBlackHoleGradeShader,
   createObservatoryLights,
   computeEarthPostProcessMix,
+  computeSaturnPostProcessMix,
   polishLoadedModel,
   updateModelSunDirection,
   updateObservatorySunLight,
@@ -110,8 +113,8 @@ describe("Observatory shared Three.js stage", () => {
     expect(fakeRenderer.toneMapping).toBe(THREE.ACESFilmicToneMapping);
     expect(fakeRenderer.toneMappingExposure).toBe(1.03);
     expect(fakeRenderer.shadowMap.enabled).toBe(true);
-    expect(fakeRenderer.shadowMap.type).toBe(THREE.PCFSoftShadowMap);
-    expect(setClearColor).toHaveBeenCalledWith(0x000000, 1);
+    expect(fakeRenderer.shadowMap.type).toBe(THREE.PCFShadowMap);
+    expect(setClearColor).toHaveBeenCalledWith(0x000000, 0);
   });
 
   it("adds high-contrast solar key light, exposes light handles, and updates Sun direction safely", () => {
@@ -163,27 +166,36 @@ describe("Observatory shared Three.js stage", () => {
     expect(earthWithoutFlag.cloudMat.alphaMap).toBeNull();
   });
 
-  it("configures distant Sun GLB materials with zero shadow casting and no transmission pass", () => {
-    const sunRoot = new THREE.Group();
-    const coreMat = new THREE.MeshStandardMaterial({ name: "material" });
-    const coronaMat = new THREE.MeshPhysicalMaterial({
-      name: "material_1",
-      transmission: 0.9,
-    });
-    const coreMesh = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 8), coreMat);
-    const coronaMesh = new THREE.Mesh(new THREE.SphereGeometry(1.02, 8, 8), coronaMat);
-    sunRoot.add(coreMesh, coronaMesh);
+  it("frames the solar glare around a fixed angular disc and supports scene fades", () => {
+    const sun = createSolarDisc();
+    const haloDiameter = sun.geometry.parameters.width;
+    const diskDiameter = 2 * Math.tan((0.53 * Math.PI) / 360);
+    expect(haloDiameter / diskDiameter).toBeGreaterThanOrEqual(8);
+    expect(haloDiameter / sun.material.uniforms.uHaloRatio!.value).toBeCloseTo(diskDiameter, 6);
+    expect(sun.geometry.parameters.height).toBe(haloDiameter);
+    expect(sun.material.depthWrite).toBe(false);
+    expect(sun.material.transparent).toBe(true);
+    expect(sun.material.uniforms.uOpacity!.value).toBe(1);
+  });
 
-    polishLoadedModel(sunRoot, "sun", null, 4);
+  it("tracks the projected Sun and fades lens reflections out with the source", () => {
+    const { uniforms } = createSolarLensFlareShader();
+    const camera = new THREE.PerspectiveCamera(90, 2, 0.1, 100);
+    camera.position.z = 5;
+    const sun = new THREE.Vector3(-15, 5, -5);
 
-    expect(TARGET_RADII.sun).toBeGreaterThan(0.5);
-    expect(coreMesh.castShadow).toBe(false);
-    expect(coreMesh.receiveShadow).toBe(false);
-    expect(coreMat.emissiveIntensity).toBeGreaterThanOrEqual(2);
-    expect(coronaMat.transmission).toBe(0);
-    expect(coronaMat.transparent).toBe(true);
-    expect(coronaMat.depthWrite).toBe(false);
-    expect(coronaMat.blending).toBe(THREE.AdditiveBlending);
+    expect(updateSolarLensFlare(uniforms, sun, camera, 0.5)).toBe(true);
+    expect(uniforms.sunNdc.value.x).toBeCloseTo(-0.75);
+    expect(uniforms.sunNdc.value.y).toBeCloseTo(0.5);
+    expect(uniforms.aspect.value).toBe(2);
+    expect(uniforms.intensity.value).toBeCloseTo(0.5);
+
+    expect(updateSolarLensFlare(uniforms, sun, camera, 0)).toBe(false);
+    expect(uniforms.intensity.value).toBe(0);
+    sun.x = -21;
+    expect(updateSolarLensFlare(uniforms, sun, camera, 1)).toBe(false);
+    sun.set(0, 0, 6);
+    expect(updateSolarLensFlare(uniforms, sun, camera, 1)).toBe(false);
   });
 
   it("fades the Earth viewer grade to neutral as the planet leaves the stage", () => {
@@ -237,6 +249,22 @@ describe("Observatory shared Three.js stage", () => {
     expect(layers[3]!.material.opacity).toBeCloseTo(0.715);
   });
 
+  it("keeps Saturn on its poles when the pointer moves vertically or diagonally", () => {
+    const initial = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.36, -0.44, -0.28));
+    const axis = new THREE.Vector3(0, 1, 0);
+    const yaw = new THREE.Quaternion().setFromAxisAngle(axis, 0.6);
+    const pitch = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.4);
+    const orientation = initial.clone();
+
+    applyBodyDragRotation("planetaria", orientation, new THREE.Quaternion(), pitch);
+    expect(orientation.angleTo(initial)).toBeCloseTo(0);
+    applyBodyDragRotation("planetaria", orientation, yaw, pitch);
+    expect(orientation.angleTo(initial.clone().multiply(yaw))).toBeCloseTo(0);
+    expect(
+      axis.clone().applyQuaternion(orientation).angleTo(axis.applyQuaternion(initial)),
+    ).toBeCloseTo(0);
+  });
+
   it("keeps Earth's poles fixed during vertical, horizontal and diagonal drags", () => {
     const initial = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.16, 0.45, 0.1));
     const north = new THREE.Vector3(0, 1, 0);
@@ -251,11 +279,9 @@ describe("Observatory shared Three.js stage", () => {
     expect(
       north.clone().applyQuaternion(orientation).distanceTo(north.clone().applyQuaternion(initial)),
     ).toBeCloseTo(0);
-    for (const kind of ["planetaria", "black-hole"] as const) {
-      const other = initial.clone();
-      applyBodyDragRotation(kind, other, yaw, pitch);
-      expect(other.angleTo(initial.clone().premultiply(yaw).premultiply(pitch))).toBeCloseTo(0);
-    }
+    const other = initial.clone();
+    applyBodyDragRotation("black-hole", other, yaw, pitch);
+    expect(other.angleTo(initial.clone().premultiply(yaw).premultiply(pitch))).toBeCloseTo(0);
   });
 
   it("drifts the cloud shell eastward relative to Earth without moving its surface or Moon", () => {
@@ -388,8 +414,67 @@ describe("Observatory shared Three.js stage", () => {
     expect(distortMesh.visible).toBe(false);
   });
 
+  it("keeps Saturn's ring plane steady as the planet rotates in close orbit", () => {
+    const source = new THREE.Group();
+    const ring = new THREE.Mesh(new THREE.RingGeometry(1, 2), new THREE.MeshStandardMaterial());
+    ring.name = "Saturn2_B_saturn2_B_0";
+    ring.rotation.set(-1.1, 0.3, 0.6);
+    source.add(ring);
+
+    const { spinTarget } = buildNormalizedModelGroup(source, "planetaria", null, 4);
+    const ringNormal = () =>
+      new THREE.Vector3(0, 0, 1).applyQuaternion(ring.getWorldQuaternion(new THREE.Quaternion()));
+    const initialNormal = ringNormal();
+    spinTarget.rotateY(1.0);
+
+    expect(ringNormal().angleTo(initialNormal)).toBeCloseTo(0);
+  });
+
+  it("lifts the moons' shadows while preserving the Saturn model's orbital motion and scale", () => {
+    const source = new THREE.Group();
+    const ring = new THREE.Mesh(new THREE.RingGeometry(1, 4.55));
+    ring.name = "Saturn2_B_saturn2_B_0";
+    ring.rotation.x = -Math.PI / 2;
+    const mimas = new THREE.Mesh(
+      new THREE.SphereGeometry(0.025),
+      new THREE.MeshStandardMaterial({ name: "Mimas", map: new THREE.Texture() }),
+    );
+    mimas.name = "Mimas";
+    mimas.position.set(6, -0.1, 0);
+    const enceladus = new THREE.Mesh(
+      new THREE.SphereGeometry(0.03),
+      new THREE.MeshStandardMaterial({ name: "Enceladus", map: new THREE.Texture() }),
+    );
+    enceladus.name = "Enceladus";
+    enceladus.position.set(8, 0, 0);
+    source.add(ring, mimas, enceladus);
+
+    const { spinTarget } = buildNormalizedModelGroup(source, "planetaria", null, 4);
+
+    expect(mimas.position.toArray()).toEqual([6, -0.1, 0]);
+    expect(enceladus.position.toArray()).toEqual([8, 0, 0]);
+    const moonPositions = [mimas, enceladus].map((moon) =>
+      moon.getWorldPosition(new THREE.Vector3()),
+    );
+    spinTarget.rotateY(1);
+
+    for (const [index, moon] of [mimas, enceladus].entries()) {
+      expect(moon.parent).toBe(source);
+      expect(moon.scale.toArray()).toEqual([1, 1, 1]);
+      const position = moon.getWorldPosition(new THREE.Vector3());
+      const previousPosition = moonPositions[index]!;
+      expect(position.length()).toBeCloseTo(previousPosition.length());
+      expect(position.distanceTo(previousPosition)).toBeGreaterThan(0);
+      expect(moon.material.emissiveMap).toBe(moon.material.map);
+      expect(moon.material.emissiveIntensity).toBeGreaterThan(0);
+      expect(moon.material.emissiveIntensity).toBeLessThan(0.1);
+    }
+  });
+
   it("preserves Saturn GLB PBR colors/roughness maps and tunes instanced ring meshes", () => {
     const saturn = buildSaturnTestRoot();
+    const rockLocation = new THREE.Matrix4().makeTranslation(3, 0, 0);
+    saturn.rocksInstanced.setMatrixAt(0, rockLocation);
     polishLoadedModel(saturn.root, "planetaria", null, 8);
 
     expect(saturn.bodyMat.color.r).toBeCloseTo(0.55);
@@ -400,6 +485,9 @@ describe("Observatory shared Three.js stage", () => {
     expect(saturn.bodyMat.map?.anisotropy).toBe(8);
     expect(saturn.bodyMat.roughnessMap?.anisotropy).toBe(8);
     expect(saturn.bodyMat.specularColorMap?.anisotropy).toBe(8);
+    expect(saturn.bodyMat.emissiveMap).toBe(saturn.bodyMat.map);
+    expect(saturn.bodyMat.emissiveIntensity).toBeGreaterThan(0);
+    expect(saturn.bodyMat.emissiveIntensity).toBeLessThan(0.1);
 
     expect(saturn.diskMat.side).toBe(THREE.DoubleSide);
     expect(saturn.diskMat.transparent).toBe(true);
@@ -408,6 +496,49 @@ describe("Observatory shared Three.js stage", () => {
 
     expect(saturn.rocksInstanced.frustumCulled).toBe(false);
     expect(saturn.rockMat.vertexColors).toBe(false);
+    saturn.rocksInstanced.geometry.computeBoundingSphere();
+    expect(saturn.rocksInstanced.geometry.boundingSphere!.radius).toBeCloseTo(Math.sqrt(3) / 2);
+    const matrix = new THREE.Matrix4();
+    saturn.rocksInstanced.getMatrixAt(0, matrix);
+    expect(matrix.equals(rockLocation)).toBe(true);
+    expect(saturn.rockMat.emissive.getHex()).toBe(0);
+  });
+
+  it("reduces ambient fill at Saturn without changing the lighting of the other views", () => {
+    const off = computeSaturnPostProcessMix(0);
+    const mid = computeSaturnPostProcessMix(0.5);
+    const full = computeSaturnPostProcessMix(1);
+    expect(off).toEqual({
+      weight: 0,
+      environmentScale: 1,
+      fillScale: 1,
+      bloomStrength: 0,
+      sunIntensity: 2.85,
+    });
+    expect(full.environmentScale).toBeGreaterThan(0);
+    expect(full.environmentScale).toBeLessThan(mid.environmentScale);
+    expect(full.fillScale).toBeLessThan(mid.fillScale);
+    expect(full.bloomStrength).toBeGreaterThan(0);
+    expect(mid.bloomStrength).toBeCloseTo(full.bloomStrength / 2);
+    expect(full.sunIntensity).toBeLessThan(off.sunIntensity);
+  });
+
+  it("lets backlit Saturn rings scatter sunlight within the limits of the planet's shadow", () => {
+    const root = new THREE.Group();
+    const ringMaterial = new THREE.MeshStandardMaterial({ name: "saturn2_B", transparent: true });
+    const ring = new THREE.Mesh(new THREE.RingGeometry(), ringMaterial);
+    root.add(ring);
+    polishLoadedModel(root, "planetaria", null, 8);
+
+    const shader = { fragmentShader: THREE.ShaderLib.standard.fragmentShader };
+    ringMaterial.onBeforeCompile(
+      shader as Parameters<THREE.Material["onBeforeCompile"]>[0],
+      {} as THREE.WebGLRenderer,
+    );
+
+    expect(ring.receiveShadow).toBe(true);
+    expect(shader.fragmentShader).toContain("polarisRingBacklight");
+    expect(shader.fragmentShader).toContain("polarisRingSun.color * getShadowMask()");
   });
 
   it("computes zero-impact Black Hole post-processing mix at alpha 0 and scales smoothly to 1", () => {
