@@ -32,23 +32,30 @@ export function Studio() {
     media?.addEventListener("change", motion);
     let active = true;
     let release: (() => void) | undefined;
+    function dispose() {
+      release?.();
+      release = undefined;
+      render.current = null;
+    }
     function lost(event: Event) {
       event.preventDefault();
-      release?.();
-      render.current = null;
+      dispose();
       setFailed(true);
     }
     async function start() {
       try {
         const { mount } = await import("./renderer");
-        if (!active) return;
+        if (!active || release) return;
         const scene = mount(target);
         release = scene.dispose;
         render.current = scene.render;
         setFailed(false);
         scene.render(latest.current);
       } catch {
-        if (active) setFailed(true);
+        if (active) {
+          dispose();
+          setFailed(true);
+        }
       }
     }
     target.addEventListener("webglcontextlost", lost);
@@ -59,8 +66,7 @@ export function Studio() {
       media?.removeEventListener("change", motion);
       target.removeEventListener("webglcontextlost", lost);
       target.removeEventListener("webglcontextrestored", start);
-      release?.();
-      render.current = null;
+      dispose();
     };
   }, []);
   return (
