@@ -63,9 +63,10 @@ export function ObservatoryHero() {
     const duration = reducedMotion
       ? 180
       : 1000 * (from < 1 ? INTRO_DURATION_SECONDS : DEEP_SKY_DURATION_SECONDS);
-    const started = performance.now();
+    let started: number | undefined;
     let frame = 0;
     const tick = (now: number) => {
+      started ??= now;
       const elapsed = clamp01((now - started) / duration);
       const next = elapsed === 1 ? destination : from + (destination - from) * elapsed;
       progressRef.current = next;
@@ -136,7 +137,7 @@ export function ObservatoryHero() {
         <Galaxy
           aria-hidden="true"
           className="pointer-events-none absolute inset-0"
-          density={1.5}
+          density={1.15}
           glowIntensity={0.2}
           flareIntensity={0}
           starSpeed={0}
@@ -174,13 +175,13 @@ export function ObservatoryHero() {
         />
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,rgba(0,0,0,0.55),transparent_55%)] md:bg-[linear-gradient(270deg,rgba(0,0,0,0.55),transparent_55%)] md:mask-[linear-gradient(180deg,black_55%,transparent_88%)]"
+          className="pointer-events-none absolute inset-0 bg-[linear-gradient(0deg,rgba(0,0,0,0.92)_20%,transparent_54%)] md:bg-[radial-gradient(ellipse_at_0%_75%,rgba(0,0,0,0.72),transparent_55%)]"
           style={{ opacity: smoothstep(0.18, 0.82, scrollProgress) }}
         />
 
         <div className="pointer-events-none relative z-10 mx-auto flex h-full max-w-7xl flex-col justify-between px-4 pt-20 pb-6 sm:px-8 sm:pt-24 sm:pb-8">
           {/* Top observatory HUD strip */}
-          <div className="text-muted-foreground type-telemetry flex flex-wrap items-center justify-between gap-3 text-[11px] tracking-[0.14em] uppercase">
+          <div className="text-muted-foreground type-telemetry flex flex-wrap items-center justify-between gap-3 text-[11px] tracking-[0.14em] uppercase text-shadow-[0_1px_3px_black,0_0_6px_black]">
             <span>{isIntroActive ? introPhaseLabel : current.targetSample}</span>
             <span>
               {isIntroActive
@@ -219,8 +220,10 @@ export function ObservatoryHero() {
           ) : (
             <div
               style={{ opacity: scrollCopyOpacity }}
-              className={`mt-24 mb-auto flex max-w-md flex-col items-start text-left transition-opacity duration-200 sm:mt-20 md:my-auto ${
-                isDeepSky ? "md:ml-auto md:items-end md:text-right" : "md:pt-14"
+              className={`flex max-w-md flex-col items-start text-left transition-opacity duration-200 ${
+                isDeepSky
+                  ? "mt-auto mb-4 md:mb-[7dvh] md:max-w-[38vw] max-[23rem]:[&_p]:text-xs max-[23rem]:[&_p]:tracking-normal"
+                  : "mt-24 mb-auto sm:mt-20 md:my-auto md:pt-14"
               }`}
             >
               <motion.div
@@ -228,12 +231,16 @@ export function ObservatoryHero() {
                 initial={reducedMotion ? false : { opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={transition}
-                className={`flex flex-col items-start ${isDeepSky ? "md:items-end" : ""}`}
+                className="flex flex-col items-start"
               >
                 <h1
                   ref={headingRef}
                   tabIndex={-1}
-                  className="font-display text-foreground type-display text-4xl font-semibold uppercase outline-none sm:text-5xl"
+                  className={`font-display text-foreground type-display font-semibold uppercase outline-none ${
+                    isDeepSky
+                      ? "text-[clamp(1.625rem,8.5vw,2.25rem)] max-md:leading-tight md:text-5xl"
+                      : "text-4xl sm:text-5xl"
+                  }`}
                 >
                   {current.title}
                 </h1>
@@ -355,19 +362,10 @@ export function ObservatoryHero() {
                   </a>{" "}
                   (CC-BY-4.0)
                 </li>
-                <li>
-                  Agujero negro:{" "}
-                  <a
-                    href="https://sketchfab.com/3d-models/black-hole-e410da98b1e5445eae2acafaaa53587d"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-primary underline-offset-4 hover:underline"
-                  >
-                    Nestaeric
-                  </a>{" "}
-                  (CC-BY-4.0)
-                </li>
               </ul>
+              <p className="text-muted-foreground mt-2.5">
+                Gargantua · Renderizado procedimental de Polaris
+              </p>
             </aside>
           )}
         </div>

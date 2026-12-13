@@ -39,6 +39,51 @@ export function getEffectiveAnisotropy(maxAnisotropy: number): number {
   return Math.min(8, Math.floor(maxAnisotropy));
 }
 
+// Gargantua shades the full drawing buffer. Cap that pass at the lab's
+// pixel budget while retaining native detail on the Earth and Saturn meshes.
+export function getStagePixelRatio(
+  width: number,
+  height: number,
+  deviceRatio: number,
+  quality: SceneQuality,
+  deepSky: boolean,
+): number {
+  if (deepSky) return Math.min(deviceRatio, 2, Math.sqrt(2_100_000 / (width * height)));
+  return Math.min(deviceRatio, quality === "mobile" ? 1.5 : 2);
+}
+
+// Sample animation callbacks before limiting the disk to 30 fps. A slow GPU
+// gets fewer pixels to shade. A paused or freshly entered scene gets full detail.
+export function createGargantuaFrameBudget() {
+  const interval = 1000 / 30;
+  let scale = 1;
+  let scheduled = 0;
+  let started = 0;
+  let count = 0;
+
+  return {
+    reset() {
+      scale = 1;
+      scheduled = started = count = 0;
+    },
+    sample(now: number): number | null {
+      if (!count) started = scheduled = now;
+      const elapsed = now - started;
+      if (count >= 24 || elapsed >= 500) {
+        const frameMs = elapsed / count;
+        if (frameMs > 42) scale = Math.max(0.5, scale * Math.sqrt(interval / frameMs));
+        if (frameMs < 26) scale = Math.min(1, scale + 0.05);
+        started = now;
+        count = 0;
+      }
+      count++;
+      if (now + 0.5 < scheduled) return null;
+      scheduled = (now - scheduled >= interval ? now : scheduled) + interval;
+      return scale;
+    },
+  };
+}
+
 export interface SceneParticleBuffers {
   readonly glow: Float32Array;
   readonly dust: Float32Array;
@@ -822,7 +867,7 @@ const STAGE_TAN_HALF_FOV = Math.tan(STAGE_FOV_RAD / 2);
 
 /**
  * Computes responsive off-center world placements and camera distances for desktop and mobile,
- * with close orbits for Earth, Saturn, and the left-anchored Black Hole accretion disk close-up.
+ * with close orbits for Earth, Saturn, and the right-anchored Gargantua accretion disk.
  */
 export function computeResponsiveStageLayout(aspect: number): ResponsiveStageLayout {
   const safeAspect = Math.max(0.42, Number.isFinite(aspect) && aspect > 0 ? aspect : 16 / 9);
@@ -852,16 +897,21 @@ export function computeResponsiveStageLayout(aspect: number): ResponsiveStageLay
   ];
 
   const blackHoleDist = isMobile ? 3.05 : 1.9;
-  const blackHoleHalfHeight = blackHoleDist * STAGE_TAN_HALF_FOV;
+  // Project the lab's framing into world space so the camera, picking and
+  // shader all track the same point during the journey to deep sky.
+  const landscape = clamp01((safeAspect - 0.6) / 0.85);
+  const x = 0.63 + 0.08 * landscape;
+  const y = 0.57 - 0.035 * landscape;
+  const blackHoleHeight = 2 * blackHoleDist * STAGE_TAN_HALF_FOV;
   const blackHolePos: Vec3Tuple = [
-    -blackHoleHalfHeight * safeAspect * (isMobile ? 0.78 : 0.82),
-    blackHoleHalfHeight * (isMobile ? -0.28 : 0.08),
+    blackHoleHeight * safeAspect * (x - 0.5),
+    blackHoleHeight * (y - 0.5),
     0,
   ];
+  const blackHoleScale = blackHoleHeight * Math.min(0.19 * safeAspect, 0.171);
 
   if (isMobile) {
     const saturnScale = 0.94;
-    const blackHoleScale = 0.94;
 
     return {
       isMobile: true,
@@ -892,7 +942,7 @@ export function computeResponsiveStageLayout(aspect: number): ResponsiveStageLay
     saturnScale: 1.0,
     blackHolePos,
     blackHoleDist,
-    blackHoleScale: 1.0,
+    blackHoleScale,
     sunPos,
   };
 }

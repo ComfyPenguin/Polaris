@@ -41,6 +41,7 @@ vi.mock("@/components/observatory/starfield-canvas", () => ({
 
 vi.mock("@/components/observatory/galaxy", () => ({
   default: (props: {
+    density: number;
     disableAnimation: boolean;
     hueShift: number;
     starSpeed: number;
@@ -49,6 +50,7 @@ vi.mock("@/components/observatory/galaxy", () => ({
   }) => (
     <div
       data-testid="mock-galaxy"
+      data-density={props.density}
       data-frozen={String(props.disableAnimation)}
       data-hue={props.hueShift}
       data-flight={props.starSpeed}
@@ -77,6 +79,7 @@ describe("ObservatoryHero", () => {
     renderHero();
     const galaxy = await screen.findByTestId("mock-galaxy");
     expect(galaxy).toHaveAttribute("data-hue", "190");
+    expect(galaxy).toHaveAttribute("data-density", "1.15");
     expect(galaxy).toHaveAttribute("data-flight", "0");
     expect(galaxy).toHaveAttribute("data-interaction", "false");
     expect(Number(galaxy.dataset.twinkle)).toBeGreaterThan(0);
@@ -131,7 +134,9 @@ describe("ObservatoryHero", () => {
     Object.defineProperty(window, "scrollY", { configurable: true, value: 1200 });
     fireEvent.scroll(window);
     expect(canvas).toHaveAttribute("data-scroll-progress", "0");
+    expect(canvas).toHaveAttribute("data-black-hole-requested", "false");
     fireEvent.click(screen.getByRole("button", { name: "Ir a cielo profundo" }));
+    expect(canvas).toHaveAttribute("data-black-hole-requested", "true");
     await waitFor(() => expect(canvas).toHaveAttribute("data-scroll-progress", "1"));
     fireEvent.click(await screen.findByRole("button", { name: "Ver fotos de cielo profundo" }));
     expect(canvas).toHaveAttribute("data-scroll-progress", "1");
@@ -150,7 +155,7 @@ describe("ObservatoryHero", () => {
     expect(screen.getByRole("button", { name: "Entrar al observatorio" })).toBeVisible();
   });
 
-  it("attributes Earth and Saturn/Black Hole authors in the 3D credits popover", async () => {
+  it("credits the Earth and Saturn models and identifies the procedural black hole", async () => {
     renderHero();
     await screen.findByTestId("mock-starfield-canvas");
 
@@ -164,7 +169,9 @@ describe("ObservatoryHero", () => {
       "https://sketchfab.com/3d-models/earth-moon-8k-our-only-home-7d4d3a2df14c4b60a2b2e3546653f94a",
     );
     expect(screen.queryByText(/SebastianSosnowski/i)).not.toBeInTheDocument();
-    expect(screen.getAllByText(/Nestaeric/i).length).toBe(2);
+    expect(screen.getByText("Nestaeric")).toBeVisible();
+    expect(screen.getByText(/Gargantua.*procedimental/i)).toBeVisible();
+    expect(screen.queryByRole("link", { name: /Gargantua/i })).not.toBeInTheDocument();
     expect(screen.getAllByText(/CC-BY-4\.0/i).length).toBeGreaterThan(0);
 
     fireEvent.click(creditsButton);

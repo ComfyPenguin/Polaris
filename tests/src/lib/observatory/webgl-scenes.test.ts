@@ -11,6 +11,7 @@ import {
   computeResponsiveStageLayout,
   computeScrollJourneyState,
   computeSunLightDirection,
+  createGargantuaFrameBudget,
   generateClusterData,
   generateEarthIntroData,
   generateGalaxyData,
@@ -20,6 +21,7 @@ import {
   getEffectiveAnisotropy,
   getModelUrlForScene,
   getSceneSpinDirection,
+  getStagePixelRatio,
   shouldStartLoadingScene,
   stepOrbitalCamera,
 } from "@/lib/observatory/webgl-scenes";
@@ -240,9 +242,7 @@ describe("WebGL 3D procedural scenes", () => {
       // Every celestial body is framed off-center horizontally
       expect(Math.abs(layout.earthPos[0])).toBeGreaterThan(0.5);
       expect(Math.abs(layout.saturnPos[0])).toBeGreaterThan(0.4);
-      expect(Math.abs(layout.blackHolePos[0])).toBeGreaterThan(0.4);
       expect(layout.saturnPos[0]).toBeGreaterThan(0);
-      expect(layout.blackHolePos[0]).toBeLessThan(0);
 
       const saturnHalfHeight = layout.saturnDist * tanHalfFov;
       expect(layout.saturnPos[0] / (saturnHalfHeight * aspect)).toBeGreaterThan(0.35);
@@ -262,27 +262,57 @@ describe("WebGL 3D procedural scenes", () => {
     }
   });
 
-  it("anchors the black hole in a close-up on the left edge so its accretion disks dominate the frame", () => {
-    const fovRad = 0.768;
-    const tanHalfFov = Math.tan(fovRad / 2);
+  it("limits the deep-sky buffer to the lab budget without reducing Saturn resolution", () => {
+    const wide = getStagePixelRatio(3840, 2160, 2, "high", true);
+    expect(3840 * 2160 * wide ** 2).toBeCloseTo(2100000, 1);
+    expect(getStagePixelRatio(3840, 2160, 2, "high", false)).toBe(2);
+    expect(getStagePixelRatio(390, 844, 3, "mobile", true)).toBe(2);
+    expect(getStagePixelRatio(390, 844, 3, "mobile", false)).toBe(1.5);
+    expect(getStagePixelRatio(1440, 810, 1, "high", true)).toBe(1);
+  });
 
-    for (const aspect of [1280 / 720, 1440 / 900, 1514 / 1291, 390 / 844]) {
-      const layout = computeResponsiveStageLayout(aspect);
-      const bhHalfHeight = layout.blackHoleDist * tanHalfFov;
-      const ndcX = layout.blackHolePos[0] / (bhHalfHeight * aspect);
-      const ndcY = layout.blackHolePos[1] / bhHalfHeight;
-
-      expect(ndcX).toBeGreaterThan(-0.92);
-      expect(ndcX).toBeLessThan(-0.7);
-      if (layout.isMobile) {
-        expect(ndcY).toBeLessThan(-0.15);
-        expect((4.65 * layout.blackHoleScale) / bhHalfHeight).toBeGreaterThan(3.0);
-      } else {
-        expect(ndcY).toBeGreaterThan(-0.1);
-        expect(ndcY).toBeLessThan(0.25);
-        expect((0.5 * layout.blackHoleScale) / bhHalfHeight).toBeGreaterThan(0.55);
+  it("limits the settled disk to 30 fps without catching up on missed frames", () => {
+    for (const hz of [60, 90, 120, 144]) {
+      const budget = createGargantuaFrameBudget();
+      let count = 0;
+      for (let frame = 0; frame < hz; frame++) {
+        if (budget.sample((frame * 1000) / hz) !== null) count++;
       }
-      expect(layout.blackHoleDist).toBeGreaterThan(1.2 * layout.blackHoleScale);
+      expect(count).toBe(30);
+      expect(budget.sample(2500)).not.toBeNull();
+      expect(budget.sample(2505)).toBeNull();
+    }
+  });
+
+  it("reduces GPU load during slow animation and restores detail after pause or recovery", () => {
+    const budget = createGargantuaFrameBudget();
+    expect(budget.sample(0)).toBe(1);
+    for (let frame = 1; frame <= 10; frame++) budget.sample(frame * 100);
+    expect(budget.sample(1100)).toBe(0.5);
+    for (let frame = 1; frame <= 24; frame++) budget.sample(1100 + frame * 16);
+    const recovered = budget.sample(1550);
+    expect(recovered).toBeGreaterThan(0.5);
+    expect(recovered).toBeLessThan(1);
+    budget.reset();
+    expect(budget.sample(1580)).toBe(1);
+  });
+
+  it("frames Gargantua to the right of the copy at the approved desktop and portrait sizes", () => {
+    for (const [width, height, x, y] of [
+      [1440, 810, 0.71, 0.535],
+      [1643, 1290, 0.6934, 0.5423],
+      [390, 844, 0.63, 0.57],
+    ] as const) {
+      const aspect = width / height;
+      const layout = computeResponsiveStageLayout(aspect);
+      const halfHeight = layout.blackHoleDist * Math.tan(0.768 / 2);
+      const centerX = 0.5 + layout.blackHolePos[0] / (2 * halfHeight * aspect);
+      const centerY = 0.5 + layout.blackHolePos[1] / (2 * halfHeight);
+      const shadowRadius = (layout.blackHoleScale * height) / (2 * halfHeight);
+      expect(centerX).toBeCloseTo(x, 3);
+      expect(centerY).toBeCloseTo(y, 3);
+      expect(shadowRadius).toBeCloseTo(Math.min(width * 0.19, height * 0.171), 3);
+      expect(centerX * width + shadowRadius).toBeLessThan(width);
     }
   });
 

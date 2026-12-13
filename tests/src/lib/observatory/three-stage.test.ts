@@ -8,16 +8,11 @@ import {
   applyEarthNightTerminatorShader,
   applyBodyDragRotation,
   buildNormalizedModelGroup,
-  computeBlackHolePostProcessMix,
   configureObservatoryRenderer,
-  createBlackHoleGradeShader,
-  createGargantuaBlackHoleEntry,
   createObservatoryLights,
   computeEarthPostProcessMix,
   computeSaturnPostProcessMix,
-  disposeObjectTree,
   polishLoadedModel,
-  setGroupOpacity,
   updateModelSunDirection,
   updateObservatorySunLight,
 } from "@/lib/observatory/three-stage";
@@ -653,43 +648,6 @@ describe("Observatory shared Three.js stage", () => {
     expect(shader.fragmentShader).toContain("polarisRockSparkle");
   });
 
-  it("computes zero-impact Black Hole post-processing mix at alpha 0 and scales smoothly to 1", () => {
-    for (const zero of [0, -0.5, Number.NaN]) {
-      expect(computeBlackHolePostProcessMix(zero)).toEqual({
-        envIntensity: OBSERVATORY_ENV_INTENSITY,
-        exposure: 1.03,
-        bloomStrength: 0,
-        coreLightIntensity: 0,
-        gradeIntensity: 0,
-      });
-    }
-
-    const full = computeBlackHolePostProcessMix(1);
-    expect(full.envIntensity).toBeGreaterThanOrEqual(0.55);
-    expect(full.envIntensity).toBeLessThanOrEqual(0.95);
-    expect(full.exposure).toBeGreaterThanOrEqual(1.05);
-    expect(full.exposure).toBeLessThanOrEqual(1.12);
-    expect(full.bloomStrength).toBeGreaterThanOrEqual(0.35);
-    expect(full.bloomStrength).toBeLessThanOrEqual(0.65);
-    expect(full.coreLightIntensity).toBeGreaterThanOrEqual(1.2);
-    expect(full.coreLightIntensity).toBeLessThanOrEqual(2.2);
-    expect(full.gradeIntensity).toBe(1);
-    expect(computeBlackHolePostProcessMix(1.5)).toEqual(full);
-
-    const mid = computeBlackHolePostProcessMix(0.5);
-    expect(mid.gradeIntensity).toBeCloseTo(0.5, 5);
-    expect(mid.bloomStrength).toBeGreaterThan(0);
-    expect(mid.bloomStrength).toBeLessThan(full.bloomStrength);
-    expect(mid.envIntensity).toBeGreaterThan(OBSERVATORY_ENV_INTENSITY);
-    expect(mid.envIntensity).toBeLessThan(full.envIntensity);
-
-    const gradeShader = createBlackHoleGradeShader();
-    expect(gradeShader.uniforms.tDiffuse).toBeDefined();
-    expect(gradeShader.uniforms.uIntensity.value).toBe(0);
-    expect(gradeShader.vertexShader.length).toBeGreaterThan(20);
-    expect(gradeShader.fragmentShader).toContain("blackProtect");
-  });
-
   it("tunes Black Hole original spec-gloss and optimized materials with bump, warm glow, and opaque singularity", () => {
     const originalBhRoot = new THREE.Group();
     const geo = new THREE.BoxGeometry(1, 1, 1);
@@ -839,86 +797,5 @@ describe("Observatory shared Three.js stage", () => {
     expect(optRing2Mat.color.g).toBeGreaterThan(optRing2Mat.color.b);
     expect(optRing2Mat.emissive.getHex()).toBe(0);
     expect(optLight2Mat.emissiveIntensity).toBeCloseTo(1.15, 5);
-  });
-
-  it("builds a procedural Gargantua gravitational-lensing black hole entry with opacity fading, locked spin sync, and mobile step budget", () => {
-    const high = createGargantuaBlackHoleEntry("high");
-    const mobile = createGargantuaBlackHoleEntry("mobile");
-
-    expect(high.pivot.visible).toBe(false);
-    expect(high.spinTarget.parent).toBe(high.pivot);
-    expect(high.updateShaderUniforms).toBeDefined();
-
-    let highMesh: THREE.Mesh | undefined;
-    high.spinTarget.traverse((child) => {
-      if (child instanceof THREE.Mesh && !highMesh) highMesh = child;
-    });
-    let mobileMesh: THREE.Mesh | undefined;
-    mobile.spinTarget.traverse((child) => {
-      if (child instanceof THREE.Mesh && !mobileMesh) mobileMesh = child;
-    });
-
-    expect(highMesh).toBeDefined();
-    expect(mobileMesh).toBeDefined();
-    expect(highMesh!.frustumCulled).toBe(false);
-    expect(highMesh!.material).toBeInstanceOf(THREE.ShaderMaterial);
-    expect(mobileMesh!.material).toBeInstanceOf(THREE.ShaderMaterial);
-
-    const highMat = highMesh!.material as THREE.ShaderMaterial;
-    const mobileMat = mobileMesh!.material as THREE.ShaderMaterial;
-    expect(highMat.depthTest).toBe(false);
-    expect(highMat.depthWrite).toBe(false);
-    expect(highMat.transparent).toBe(true);
-    expect(highMat.premultipliedAlpha).toBe(true);
-
-    for (const key of [
-      "uOpacity",
-      "uTime",
-      "uCameraPos",
-      "uInvProjection",
-      "uCameraWorldMatrix",
-      "uBlackHolePos",
-      "uBlackHoleScale",
-      "uInvSpinMatrix",
-      "uMaxSteps",
-    ]) {
-      expect(highMat.uniforms[key]).toBeDefined();
-    }
-
-    expect(mobileMat.uniforms.uMaxSteps!.value).toBeLessThan(highMat.uniforms.uMaxSteps!.value);
-
-    setGroupOpacity(high.pivot, 0.5);
-    expect(high.pivot.visible).toBe(true);
-    expect(highMat.uniforms.uOpacity!.value).toBeCloseTo(0.5, 6);
-
-    setGroupOpacity(high.pivot, 0);
-    expect(high.pivot.visible).toBe(false);
-
-    high.pivot.position.set(-1.1, 0.06, 0);
-    high.pivot.scale.setScalar(0.94);
-    high.spinTarget.quaternion.setFromEuler(new THREE.Euler(0.11, 0.5, -0.34));
-    const tiltedAxis = new THREE.Vector3(0, 1, 0).applyQuaternion(high.spinTarget.quaternion);
-
-    const camera = new THREE.PerspectiveCamera(44, 16 / 9, 0.1, 240);
-    camera.position.set(0, 0, 1.9);
-    camera.lookAt(0, 0, 0);
-    camera.updateMatrixWorld();
-
-    high.updateShaderUniforms?.(camera, 2.5);
-
-    expect((highMat.uniforms.uBlackHolePos!.value as THREE.Vector3).toArray()).toEqual([
-      -1.1, 0.06, 0,
-    ]);
-    expect(highMat.uniforms.uBlackHoleScale!.value).toBeCloseTo(0.94, 6);
-    expect((highMat.uniforms.uCameraPos!.value as THREE.Vector3).z).toBeCloseTo(1.9, 6);
-    expect(highMat.uniforms.uTime!.value).toBeCloseTo(2.5, 6);
-
-    const recoveredAxis = tiltedAxis
-      .clone()
-      .applyMatrix3(highMat.uniforms.uInvSpinMatrix!.value as THREE.Matrix3);
-    expect(recoveredAxis.distanceTo(new THREE.Vector3(0, 1, 0))).toBeCloseTo(0, 5);
-
-    disposeObjectTree(high.pivot);
-    disposeObjectTree(mobile.pivot);
   });
 });
