@@ -2,3 +2,7 @@ allowBuilds:
   esbuild: true
   sharp: true
   workerd: true
+
+overrides:
+  # Mitigate GHSA-6jpm-p5cq-9q44 (CVE-2026-140012) until @opennextjs/aws bumps @node-minify/terser to ^11.1.0
+  terser: "^5.51.3"
