@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { createFlowField, fragment } from "./gargantua-shader";
 import type { LoadedSceneEntry } from "./three-stage";
 
-const roll = THREE.MathUtils.degToRad(13);
+const roll = -THREE.MathUtils.degToRad(13);
 
 // The disk is shaded in screen space, anchored at the projected world-space pivot.
 // The transparent regions reveal the same Galaxy backdrop as Earth and Saturn.

@@ -6,12 +6,10 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
-import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import {
   type LoadedSceneEntry,
   OBSERVATORY_ENV_INTENSITY,
   TARGET_RADII,
-  applyBodyDragRotation,
   buildNormalizedModelGroup,
   computeEarthPostProcessMix,
   computeSaturnPostProcessMix,
@@ -19,8 +17,8 @@ import {
   configureObservatoryRenderer,
   createObservatoryGltfLoader,
   createObservatoryLights,
+  createSaturnLightProbe,
   createSpaceEnvironmentTexture,
-  createStarSpriteTexture,
   createSolarDisc,
   createSolarLensFlareShader,
   disposeObjectTree,
@@ -38,8 +36,9 @@ import {
   computeSaturnArrivalPosition,
   computeSolarAppearance,
   computeScrollJourneyState,
+  computeScrollPanPositions,
   computeSunLightDirection,
-  createGargantuaFrameBudget,
+  createSceneFrameBudget,
   getEffectiveAnisotropy,
   getModelUrlForScene,
   getSceneSpinDirection,
@@ -54,11 +53,13 @@ export interface StarfieldCanvasProps {
   readonly blackHoleRequested: boolean;
   readonly paused: boolean;
   readonly reducedMotion: boolean;
+  readonly onSaturnReadyChange?: (ready: boolean) => void;
   readonly onSceneClick?: () => void;
   readonly className?: string;
 }
 
-type DraggableBodyKind = "earth" | "planetaria" | "black-hole";
+type StageBodyKind = "earth" | "planetaria" | "black-hole";
+const bodies: readonly StageBodyKind[] = ["earth", "planetaria", "black-hole"];
 
 export interface PolarisBodyTelemetry {
   readonly visible: boolean;
@@ -76,7 +77,7 @@ export interface PolarisStageTelemetry {
   readonly requestedModels: readonly WebglSceneKind[];
   readonly introProgress: number;
   readonly scrollProgress: number;
-  readonly bodies: Record<DraggableBodyKind, PolarisBodyTelemetry>;
+  readonly bodies: Record<StageBodyKind, PolarisBodyTelemetry>;
 }
 
 declare global {
@@ -97,7 +98,7 @@ function smoothstep01(edge0: number, edge1: number, x: number): number {
 /**
  * Shared 3D WebGL stage rendering the continuous journey from Earth orbit (with distant Sun
  * and night-only city lights) through Saturn (`Planetario`) and onward into the
- * Black Hole (`Cielo profundo`), with body-only centered drag rotation and staged loading.
+ * Black Hole (`Cielo profundo`), with staged loading.
  */
 export function StarfieldCanvas({
   introProgress,
@@ -106,17 +107,20 @@ export function StarfieldCanvas({
   blackHoleRequested,
   paused,
   reducedMotion,
+  onSaturnReadyChange,
   onSceneClick,
   className = "",
 }: StarfieldCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const onSceneClickRef = useRef(onSceneClick);
+  const onSaturnReadyRef = useRef(onSaturnReadyChange);
   const [webglUnsupported, setWebglUnsupported] = useState(false);
   const [gargantuaFailed, setGargantuaFailed] = useState(false);
 
   useEffect(() => {
     onSceneClickRef.current = onSceneClick;
-  }, [onSceneClick]);
+    onSaturnReadyRef.current = onSaturnReadyChange;
+  }, [onSceneClick, onSaturnReadyChange]);
 
   const stateRef = useRef({
     introProgress,
@@ -170,9 +174,11 @@ export function StarfieldCanvas({
     configureObservatoryRenderer(renderer);
 
     const scene = new THREE.Scene();
-    const envRenderTarget = createSpaceEnvironmentTexture(renderer);
-    scene.environment = envRenderTarget.texture;
-    scene.environmentIntensity = OBSERVATORY_ENV_INTENSITY;
+    const envRenderTarget = stateRef.current.isIntroActive
+      ? createSpaceEnvironmentTexture(renderer)
+      : null;
+    if (envRenderTarget) scene.environment = envRenderTarget.texture;
+    else scene.add(createSaturnLightProbe());
 
     const camera = new THREE.PerspectiveCamera(THREE.MathUtils.radToDeg(0.768), 1.6, 0.1, 240);
     camera.position.set(0, 0, 4.95);
@@ -185,7 +191,6 @@ export function StarfieldCanvas({
     });
     const composer = new EffectComposer(renderer, composerRenderTarget);
     const renderPass = new RenderPass(scene, camera);
-    const bloomPass = new UnrealBloomPass(new THREE.Vector2(1, 1), 0, 0.36, 0.92);
     const outputPass = new OutputPass();
     const earthShader = createEarthGradeShader();
     const earthGradePass = new ShaderPass(new THREE.ShaderMaterial(earthShader));
@@ -193,7 +198,6 @@ export function StarfieldCanvas({
     const solarFlare = createSolarLensFlareShader();
     const solarFlarePass = new ShaderPass(new THREE.ShaderMaterial(solarFlare));
     composer.addPass(renderPass);
-    composer.addPass(bloomPass);
     composer.addPass(outputPass);
     composer.addPass(earthGradePass);
     composer.addPass(solarFlarePass);
@@ -202,38 +206,39 @@ export function StarfieldCanvas({
     const baseHemiIntensity = lights.hemiLight.intensity;
     const baseRimIntensity = lights.rimLight.intensity;
 
-    const starTexture = createStarSpriteTexture();
-
     const sunDisc = createSolarDisc();
     scene.add(sunDisc);
 
-    const loader = createObservatoryGltfLoader();
     const loadedModels = new Map<WebglSceneKind, LoadedSceneEntry>();
     const loadedModelUrls: Partial<Record<WebglSceneKind, string>> = {};
     const requestedKinds = new Set<WebglSceneKind>();
-    const loadingKinds = new Set<WebglSceneKind>();
-    const bodyAlphas: Record<DraggableBodyKind, number> = {
+    const bodyAlphas: Record<StageBodyKind, number> = {
       earth: 0,
       planetaria: 0,
       "black-hole": 0,
     };
 
     // Per-body base orientations applied to spinTarget so every body rotates in place around its center
-    const userQuaternions: Record<DraggableBodyKind, THREE.Quaternion> = {
+    const baseQuaternions: Record<StageBodyKind, THREE.Quaternion> = {
       earth: new THREE.Quaternion().setFromEuler(new THREE.Euler(0.16, 0.45, 0.1)),
       planetaria: new THREE.Quaternion().setFromEuler(new THREE.Euler(0.36, -0.44, -0.28)),
       "black-hole": new THREE.Quaternion().setFromEuler(
-        new THREE.Euler(0, 0, -THREE.MathUtils.degToRad(13)),
+        new THREE.Euler(0, 0, THREE.MathUtils.degToRad(13)),
       ),
     };
-    const spinAngles: Record<DraggableBodyKind, number> = {
+    const spinAngles: Record<StageBodyKind, number> = {
       earth: 0,
       planetaria: 0,
       "black-hole": 0,
     };
 
     let disposed = false;
-    const onContextLost = () => setWebglUnsupported(true);
+    let saturnDrawn = false;
+    const onContextLost = () => {
+      saturnDrawn = false;
+      onSaturnReadyRef.current?.(false);
+      setWebglUnsupported(true);
+    };
     const onContextRestored = () => {
       stateRef.current.needsRender = true;
       setWebglUnsupported(false);
@@ -241,64 +246,59 @@ export function StarfieldCanvas({
     canvas.addEventListener("webglcontextlost", onContextLost);
     canvas.addEventListener("webglcontextrestored", onContextRestored);
 
-    const loadFromUrl = (kind: WebglSceneKind, url: string) => {
-      loader.load(
-        url,
-        (gltf) => {
-          loadingKinds.delete(kind);
+    const loadBody = async (kind: StageBodyKind) => {
+      requestedKinds.add(kind);
+      let entry: LoadedSceneEntry;
+      let url: string;
+      try {
+        if (kind === "planetaria") {
+          const { loadSaturnEntry } = await import("@/lib/observatory/saturn");
+          if (disposed) return;
+          entry = await loadSaturnEntry(quality, anisotropy);
+          url = "procedural://saturn";
+        } else if (kind === "black-hole") {
+          const { createGargantuaBlackHoleEntry } = await import("@/lib/observatory/gargantua");
+          if (disposed) return;
+          entry = createGargantuaBlackHoleEntry();
+          url = "procedural://gargantua-shader";
+        } else {
+          const modelUrl = getModelUrlForScene(kind);
+          if (!modelUrl) return;
+          url = modelUrl;
+          const gltf = await createObservatoryGltfLoader().loadAsync(url);
           if (disposed) {
             disposeObjectTree(gltf.scene);
             return;
           }
-          const entry = buildNormalizedModelGroup(gltf.scene, kind, starTexture, anisotropy);
-          loadedModels.set(kind, entry);
-          loadedModelUrls[kind] = url;
-          scene.add(entry.pivot);
-          stateRef.current.needsRender = true;
-
-          if (kind === "earth") {
-            ensureSceneModel("planetaria");
-          }
-        },
-        undefined,
-        () => {
-          loadingKinds.delete(kind);
-        },
-      );
-    };
-
-    const ensureSceneModel = (kind: WebglSceneKind) => {
-      if (loadedModels.has(kind) || loadingKinds.has(kind)) return;
-      if (kind === "black-hole") {
-        if (requestedKinds.has(kind)) return;
-        requestedKinds.add(kind);
-        void import("@/lib/observatory/gargantua")
-          .then(({ createGargantuaBlackHoleEntry }) => {
-            if (disposed) return;
-            const entry = createGargantuaBlackHoleEntry();
-            loadedModels.set(kind, entry);
-            loadedModelUrls[kind] = "procedural://gargantua-shader";
-            scene.add(entry.pivot);
-            stateRef.current.needsRender = true;
-          })
-          .catch(() => {
-            if (!disposed) setGargantuaFailed(true);
-          });
+          entry = buildNormalizedModelGroup(gltf.scene, kind, null, anisotropy);
+        }
+      } catch {
+        // The hero keeps Saturn's first frame until the WebGL scene has rendered.
+        if (!disposed && kind === "black-hole") setGargantuaFailed(true);
         return;
       }
-      const modelUrl = getModelUrlForScene(kind);
-      if (!modelUrl) return;
-
-      requestedKinds.add(kind);
-      loadingKinds.add(kind);
-      loadFromUrl(kind, modelUrl);
+      if (disposed) {
+        disposeObjectTree(entry.pivot);
+        return;
+      }
+      loadedModels.set(kind, entry);
+      loadedModelUrls[kind] = url;
+      scene.add(entry.pivot);
+      stateRef.current.needsRender = true;
     };
 
-    ensureSceneModel("earth");
+    const requestModels = () => {
+      for (const kind of bodies) {
+        if (!requestedKinds.has(kind) && shouldStartLoadingScene(kind, stateRef.current)) {
+          void loadBody(kind);
+        }
+      }
+    };
+    requestModels();
 
     let currentLayout: ResponsiveStageLayout = computeResponsiveStageLayout(1.6);
 
-    const diskBudget = createGargantuaFrameBudget();
+    const frameBudget = createSceneFrameBudget();
     let deepSkyResolution = false;
     let basePixelRatio = 1;
     const resize = () => {
@@ -329,17 +329,16 @@ export function StarfieldCanvas({
     window.addEventListener("resize", resize);
     resize();
 
-    const hitTestVisibleBody = (clientX: number, clientY: number): DraggableBodyKind | null => {
+    const hitTestVisibleBody = (clientX: number, clientY: number): StageBodyKind | null => {
       const rect = canvas.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return null;
 
       const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(camera.fov) * 0.5);
-      const candidates: readonly DraggableBodyKind[] = ["earth", "planetaria", "black-hole"];
-      let bestKind: DraggableBodyKind | null = null;
+      let bestKind: StageBodyKind | null = null;
       let bestDist = Number.POSITIVE_INFINITY;
       const proj = new THREE.Vector3();
 
-      for (const kind of candidates) {
+      for (const kind of bodies) {
         const entry = loadedModels.get(kind);
         if (!entry || !entry.pivot.visible || bodyAlphas[kind] < 0.08) continue;
 
@@ -362,96 +361,37 @@ export function StarfieldCanvas({
 
     let bhShaderTime = 0;
     let activePointerId: number | null = null;
-    let dragMode: "idle" | "pending-touch" | "rotating" = "idle";
-    let dragBody: DraggableBodyKind | null = null;
     let startX = 0;
     let startY = 0;
-    let lastX = 0;
-    let lastY = 0;
-    let dragDistance = 0;
     const axisY = new THREE.Vector3(0, 1, 0);
-    const axisX = new THREE.Vector3(1, 0, 0);
-    const rotDeltaY = new THREE.Quaternion();
-    const rotDeltaX = new THREE.Quaternion();
 
     const onPointerDown = (e: PointerEvent) => {
-      const hit = hitTestVisibleBody(e.clientX, e.clientY);
-      if (!hit) {
+      if (stateRef.current.isIntroActive || !hitTestVisibleBody(e.clientX, e.clientY)) {
         activePointerId = null;
-        dragMode = "idle";
-        dragBody = null;
         return;
       }
 
       activePointerId = e.pointerId;
-      dragBody = hit;
       startX = e.clientX;
       startY = e.clientY;
-      lastX = e.clientX;
-      lastY = e.clientY;
-      dragDistance = 0;
-
-      if (e.pointerType === "touch") {
-        // Defer capturing touch until gesture vector proves horizontal drag so vertical scroll works
-        dragMode = "pending-touch";
-      } else {
-        dragMode = "rotating";
-        try {
-          canvas.setPointerCapture(e.pointerId);
-        } catch {
-          // Synthetic events in tests may not support pointer capture
-        }
-      }
     };
 
-    const onPointerMove = (e: PointerEvent) => {
-      if (activePointerId !== e.pointerId || !dragBody) return;
-      const dx = e.clientX - lastX;
-      const dy = e.clientY - lastY;
-      lastX = e.clientX;
-      lastY = e.clientY;
-      dragDistance += Math.hypot(dx, dy);
-
-      if (dragMode === "pending-touch") {
-        const totalDx = e.clientX - startX;
-        const totalDy = e.clientY - startY;
-        if (Math.hypot(totalDx, totalDy) < 7) return;
-        if (Math.abs(totalDy) > Math.abs(totalDx) * 1.05) {
-          // Vertical swipe on mobile: yield immediately to page scroll without blocking
-          activePointerId = null;
-          dragMode = "idle";
-          dragBody = null;
-          return;
-        }
-        dragMode = "rotating";
-      }
-
-      if (dragMode === "rotating") {
-        rotDeltaY.setFromAxisAngle(axisY, dx * 0.0075);
-        rotDeltaX.setFromAxisAngle(axisX, dy * 0.0075);
-        applyBodyDragRotation(dragBody, userQuaternions[dragBody], rotDeltaY, rotDeltaX);
-        // Scrub the orbiting plasma without tilting the disk, even while paused.
-        if (dragBody === "black-hole") bhShaderTime += dx * 0.016;
-        stateRef.current.needsRender = true;
-      }
-    };
-
-    const finishDrag = (e: PointerEvent, allowClick: boolean) => {
+    const onPointerUp = (e: PointerEvent) => {
       if (activePointerId !== e.pointerId) return;
-      const shouldClick = allowClick && dragDistance < 6 && !stateRef.current.isIntroActive;
+      const moved = Math.hypot(e.clientX - startX, e.clientY - startY);
       activePointerId = null;
-      dragMode = "idle";
-      dragBody = null;
-      if (shouldClick) {
+      if (moved < 6 && !stateRef.current.isIntroActive) {
         onSceneClickRef.current?.();
       }
     };
 
-    const onPointerUp = (e: PointerEvent) => finishDrag(e, true);
-    const onPointerCancel = (e: PointerEvent) => finishDrag(e, false);
+    const onPointerCancel = (e: PointerEvent) => {
+      if (activePointerId === e.pointerId) {
+        activePointerId = null;
+      }
+    };
 
     canvas.addEventListener("pointerdown", onPointerDown);
-    canvas.addEventListener("pointermove", onPointerMove);
     canvas.addEventListener("pointerup", onPointerUp);
     canvas.addEventListener("pointercancel", onPointerCancel);
 
@@ -485,7 +425,7 @@ export function StarfieldCanvas({
       const inDeepSky = s.scrollProgress >= 0.5;
       if (deepSkyResolution !== inDeepSky) resize();
       const layout = currentLayout;
-      const idle = !s.needsRender && dragMode !== "rotating";
+      const idle = !s.needsRender;
       if (s.paused && idle) {
         lastTime = now;
         rafId = window.requestAnimationFrame(renderFrame);
@@ -493,58 +433,43 @@ export function StarfieldCanvas({
       }
 
       let scale = 1;
-      if (s.scrollProgress === 1 && idle && loadedModels.has("black-hole")) {
-        const next = diskBudget.sample(now);
+      const settledSaturn =
+        s.introProgress === 1 && s.scrollProgress === 0 && loadedModels.has("planetaria");
+      const settledDisk = s.scrollProgress === 1 && loadedModels.has("black-hole");
+      if (idle && (settledSaturn || settledDisk)) {
+        // Keep the fine bands and ice at CSS resolution even on a slow device.
+        const next = frameBudget.sample(now, settledSaturn ? Math.min(1, 1 / basePixelRatio) : 0.5);
         if (next === null) {
           rafId = window.requestAnimationFrame(renderFrame);
           return;
         }
         scale = next;
       } else {
-        diskBudget.reset();
+        frameBudget.reset();
       }
-      // The settled disk bypasses the composer. Leave its render targets intact.
+      // Both settled views bypass the composer. Leave its render targets intact.
       const ratio = basePixelRatio * scale;
       if (ratio !== renderer.getPixelRatio()) renderer.setPixelRatio(ratio);
       const dt = Math.min(inDeepSky ? 0.08 : 0.05, Math.max(0.001, (now - lastTime) * 0.001));
       lastTime = now;
+      if (s.needsRender) requestModels();
       s.needsRender = false;
-
-      if (
-        shouldStartLoadingScene("planetaria", {
-          introProgress: s.introProgress,
-          scrollProgress: s.scrollProgress,
-          earthLoaded: loadedModels.has("earth"),
-          blackHoleRequested: s.blackHoleRequested,
-        })
-      ) {
-        ensureSceneModel("planetaria");
-      }
-
-      if (
-        shouldStartLoadingScene("black-hole", {
-          introProgress: s.introProgress,
-          scrollProgress: s.scrollProgress,
-          earthLoaded: loadedModels.has("earth"),
-          blackHoleRequested: s.blackHoleRequested,
-        })
-      ) {
-        ensureSceneModel("black-hole");
-      }
 
       const earthEntry = loadedModels.get("earth");
       const saturnEntry = loadedModels.get("planetaria");
       const bhEntry = loadedModels.get("black-hole");
       // Reduced motion starts paused. An explicit resume can still play the disk.
       if (!s.paused && bhEntry?.pivot.visible) bhShaderTime += dt;
+      if (!s.paused) spinAngles.planetaria += dt * 0.07;
       if (!s.paused && !s.reducedMotion) {
         if (s.isIntroActive) earthEntry?.advanceCloudRotation?.(dt);
         spinAngles.earth += dt * 0.045;
-        spinAngles.planetaria += dt * 0.07;
         spinAngles["black-hole"] += dt * 0.08;
       }
 
       let sunAlpha = 1;
+      let sunWorldPos: readonly [number, number, number] = layout.sunPos;
+      let lightBodyPos: readonly [number, number, number] | null = null;
 
       if (s.isIntroActive) {
         const journey = computeIntroJourneyState(s.introProgress, s.reducedMotion);
@@ -590,7 +515,7 @@ export function StarfieldCanvas({
             axisY,
             spinAngles.earth * getSceneSpinDirection("earth"),
           );
-          earthEntry.spinTarget.quaternion.copy(userQuaternions.earth).multiply(ambientSpinQuat);
+          earthEntry.spinTarget.quaternion.copy(baseQuaternions.earth).multiply(ambientSpinQuat);
           setGroupOpacity(earthEntry.pivot, journey.earthAlpha);
         }
 
@@ -603,7 +528,7 @@ export function StarfieldCanvas({
             spinAngles.planetaria * getSceneSpinDirection("planetaria"),
           );
           saturnEntry.spinTarget.quaternion
-            .copy(userQuaternions.planetaria)
+            .copy(baseQuaternions.planetaria)
             .multiply(ambientSpinQuat);
           setGroupOpacity(saturnEntry.pivot, journey.saturnAlpha);
         }
@@ -619,14 +544,12 @@ export function StarfieldCanvas({
         }
       } else {
         const scroll = computeScrollJourneyState(s.scrollProgress, s.reducedMotion);
+        const panPositions = computeScrollPanPositions(layout, camera.aspect, scroll);
         setCameraFovRad(scroll.fovRad);
         sunAlpha = scroll.sunAlpha;
+        sunWorldPos = panPositions.sunPos;
 
-        const camZ = lerpScalar(
-          layout.saturnDist,
-          layout.blackHoleDist,
-          smoothstep01(0.15, 0.85, s.scrollProgress),
-        );
+        const camZ = lerpScalar(layout.saturnDist, layout.blackHoleDist, scroll.cameraDepthMix);
         camera.position.set(0, 0, camZ);
         camera.lookAt(0, 0, 0);
         camera.updateMatrixWorld();
@@ -640,57 +563,41 @@ export function StarfieldCanvas({
         }
 
         if (saturnEntry) {
-          saturnEntry.pivot.position.set(
-            layout.saturnPos[0],
-            layout.saturnPos[1],
-            layout.saturnPos[2] + scroll.saturnZOffset,
-          );
+          saturnEntry.pivot.position.set(...panPositions.saturnPos);
           saturnEntry.pivot.scale.setScalar(layout.saturnScale);
           ambientSpinQuat.setFromAxisAngle(
             axisY,
             spinAngles.planetaria * getSceneSpinDirection("planetaria"),
           );
           saturnEntry.spinTarget.quaternion
-            .copy(userQuaternions.planetaria)
+            .copy(baseQuaternions.planetaria)
             .multiply(ambientSpinQuat);
           setGroupOpacity(saturnEntry.pivot, scroll.saturnAlpha);
         }
 
         if (bhEntry) {
-          bhEntry.pivot.position.set(
-            layout.blackHolePos[0],
-            layout.blackHolePos[1],
-            layout.blackHolePos[2] + scroll.blackHoleZOffset,
-          );
+          bhEntry.pivot.position.set(...panPositions.blackHolePos);
           bhEntry.pivot.scale.setScalar(layout.blackHoleScale);
           ambientSpinQuat.setFromAxisAngle(
             axisY,
             spinAngles["black-hole"] * getSceneSpinDirection("black-hole"),
           );
           bhEntry.spinTarget.quaternion
-            .copy(userQuaternions["black-hole"])
+            .copy(baseQuaternions["black-hole"])
             .multiply(ambientSpinQuat);
           setGroupOpacity(bhEntry.pivot, scroll.blackHoleAlpha);
           bhEntry.updateShaderUniforms?.(camera, bhShaderTime, canvas.width, canvas.height);
         }
 
-        if (scroll.saturnAlpha >= 0.05) {
-          activeBodyTarget.set(
-            layout.saturnPos[0],
-            layout.saturnPos[1],
-            layout.saturnPos[2] + scroll.saturnZOffset,
-          );
-        } else {
-          activeBodyTarget.set(
-            layout.blackHolePos[0],
-            layout.blackHolePos[1],
-            layout.blackHolePos[2] + scroll.blackHoleZOffset,
-          );
-        }
+        const isTrackingSaturn = scroll.saturnAlpha >= 0.05;
+        lightBodyPos = isTrackingSaturn ? layout.saturnPos : layout.blackHolePos;
+        activeBodyTarget.set(
+          ...(isTrackingSaturn ? panPositions.saturnPos : panPositions.blackHolePos),
+        );
       }
 
       // Update distant visual Sun & match key directional light to its apparent position
-      sunDisc.position.set(layout.sunPos[0], layout.sunPos[1], layout.sunPos[2]);
+      sunDisc.position.set(sunWorldPos[0], sunWorldPos[1], sunWorldPos[2]);
       const solarAppearance = computeSolarAppearance(s.introProgress, sunAlpha);
       sunDisc.visible = solarAppearance.opacity > 0.01;
       sunDisc.material.uniforms.uOpacity!.value = solarAppearance.opacity;
@@ -699,7 +606,7 @@ export function StarfieldCanvas({
       const saturnMix = computeSaturnPostProcessMix(bodyAlphas.planetaria * (1 - bodyAlphas.earth));
       const dirTuple = computeSunLightDirection(
         layout.sunPos,
-        [activeBodyTarget.x, activeBodyTarget.y, activeBodyTarget.z],
+        lightBodyPos ?? [activeBodyTarget.x, activeBodyTarget.y, activeBodyTarget.z],
         bodyAlphas.earth,
         saturnMix.weight,
       );
@@ -710,6 +617,10 @@ export function StarfieldCanvas({
       updateObservatorySunLight(lights, sunDirVec, activeBodyTarget);
       if (earthEntry?.pivot.visible) {
         updateModelSunDirection(earthEntry.pivot, sunDirVec);
+      }
+      if (saturnEntry?.pivot.visible) {
+        updateModelSunDirection(saturnEntry.pivot, sunDirVec);
+        saturnEntry.updateShaderUniforms?.(camera, 0, canvas.width, canvas.height);
       }
 
       scene.environmentIntensity = OBSERVATORY_ENV_INTENSITY * saturnMix.environmentScale;
@@ -724,12 +635,9 @@ export function StarfieldCanvas({
         solarAppearance.ghostOpacity,
       );
 
-      // Gargantua computes its own light scattering and tone mapping.
-      bloomPass.strength = saturnMix.bloomStrength;
-      bloomPass.enabled = bloomPass.strength > 0.005;
-      bloomPass.radius = lerpScalar(0.36, 0.42, saturnMix.weight);
-      bloomPass.threshold = lerpScalar(0.92, 0.62, saturnMix.weight);
-      if (earthGradePass.enabled || solarFlarePass.enabled || bloomPass.enabled) {
+      // Saturn and Gargantua compute their glow locally and bypass full-screen passes.
+      sunDisc.material.uniforms.uBloomStrength!.value = saturnMix.bloomStrength;
+      if (earthGradePass.enabled || solarFlarePass.enabled) {
         if (earthGradePass.enabled && earthEntry) {
           const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
           earthUniforms.earthCenter.value.copy(earthEntry.pivot.position).sub(camera.position);
@@ -742,6 +650,11 @@ export function StarfieldCanvas({
         composer.render();
       } else {
         renderer.render(scene, camera);
+      }
+
+      if (!saturnDrawn && saturnEntry?.pivot.visible && !renderer.getContext().isContextLost()) {
+        saturnDrawn = true;
+        onSaturnReadyRef.current?.(true);
       }
 
       window.__POLARIS_STAGE_STATE__ = {
@@ -809,7 +722,6 @@ export function StarfieldCanvas({
       observer?.disconnect();
       window.removeEventListener("resize", resize);
       canvas.removeEventListener("pointerdown", onPointerDown);
-      canvas.removeEventListener("pointermove", onPointerMove);
       canvas.removeEventListener("pointerup", onPointerUp);
       canvas.removeEventListener("pointercancel", onPointerCancel);
 
@@ -819,12 +731,10 @@ export function StarfieldCanvas({
         disposeObjectTree(entry.pivot);
       }
       loadedModels.clear();
-      starTexture?.dispose();
-      envRenderTarget.dispose();
+      envRenderTarget?.dispose();
       solarFlarePass.dispose();
       earthGradePass.dispose();
       outputPass.dispose();
-      bloomPass.dispose();
       renderPass.dispose();
       composer.dispose();
       composerRenderTarget.dispose();
@@ -839,13 +749,13 @@ export function StarfieldCanvas({
         ref={canvasRef}
         aria-hidden={webglUnsupported || showPoster}
         aria-label="Escena interactiva 3D del cielo y objetos astronómicos en WebGL"
-        className={`block h-full w-full cursor-grab touch-pan-y select-none active:cursor-grabbing ${className}`}
+        className={`block h-full w-full touch-pan-y select-none ${className}`}
       />
       {showPoster && (
         <div
           role="img"
           aria-label="Gargantua, agujero negro con un disco de plasma blanco y cobrizo"
-          className="pointer-events-none absolute inset-0 bg-black bg-[url('/gargantua.webp')] bg-cover bg-[position:71%_46%] portrait:bg-[url('/gargantua-mobile.webp')] portrait:bg-[position:63%_43%]"
+          className="pointer-events-none absolute inset-0 bg-black bg-[url('/gargantua.webp')] bg-cover bg-[position:29%_46%] portrait:bg-[url('/gargantua-mobile.webp')] portrait:bg-[position:37%_43%]"
         />
       )}
     </>

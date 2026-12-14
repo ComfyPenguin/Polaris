@@ -26,3 +26,22 @@ it("offers the static Gargantua only in deep sky if WebGL is unavailable", async
   rerender(<StarfieldCanvas {...props} />);
   expect(screen.queryByRole("img", { name: /Gargantua/ })).toBeNull();
 });
+
+it("renders the stage canvas without drag-rotation grab cursors", () => {
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const { container } = render(
+    <StarfieldCanvas
+      introProgress={1}
+      isIntroActive={false}
+      scrollProgress={0}
+      blackHoleRequested={false}
+      paused={false}
+      reducedMotion={false}
+    />,
+  );
+  const canvas = container.querySelector("canvas");
+  expect(canvas).not.toBeNull();
+  expect(canvas).not.toHaveClass("cursor-grab");
+  expect(canvas).not.toHaveClass("active:cursor-grabbing");
+});

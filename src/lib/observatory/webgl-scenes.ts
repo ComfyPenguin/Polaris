@@ -1,12 +1,16 @@
+import {
+  PAN_RAMP_FRACTION,
+  PAN_RAMP_PROGRESS,
+  computePanEnvelope,
+} from "@/lib/observatory/pan-curve";
+
 export type SceneQuality = "high" | "mobile";
 export type WebglSceneKind =
   "earth" | "planetaria" | "galaxias" | "black-hole" | "nebulosas" | "cumulos";
 
 export const SCENE_MODEL_PATHS: Partial<Record<WebglSceneKind, string>> = {
   earth: "/models/earth.glb",
-  planetaria: "/models/saturn.glb",
   galaxias: "/models/galaxy.glb",
-  "black-hole": "/models/black-hole.glb",
 };
 
 export function getModelUrlForScene(scene: WebglSceneKind): string | null {
@@ -52,9 +56,9 @@ export function getStagePixelRatio(
   return Math.min(deviceRatio, quality === "mobile" ? 1.5 : 2);
 }
 
-// Sample animation callbacks before limiting the disk to 30 fps. A slow GPU
-// gets fewer pixels to shade. A paused or freshly entered scene gets full detail.
-export function createGargantuaFrameBudget() {
+// Limit ambient motion to 30 fps. A slow GPU gets fewer pixels to shade.
+// Interaction, pause and scene changes reset the budget to full detail.
+export function createSceneFrameBudget() {
   const interval = 1000 / 30;
   let scale = 1;
   let scheduled = 0;
@@ -66,12 +70,12 @@ export function createGargantuaFrameBudget() {
       scale = 1;
       scheduled = started = count = 0;
     },
-    sample(now: number): number | null {
+    sample(now: number, minimumScale = 0.5): number | null {
       if (!count) started = scheduled = now;
       const elapsed = now - started;
       if (count >= 24 || elapsed >= 500) {
         const frameMs = elapsed / count;
-        if (frameMs > 42) scale = Math.max(0.5, scale * Math.sqrt(interval / frameMs));
+        if (frameMs > 42) scale = Math.max(minimumScale, scale * Math.sqrt(interval / frameMs));
         if (frameMs < 26) scale = Math.min(1, scale + 0.05);
         started = now;
         count = 0;
@@ -115,12 +119,24 @@ export interface IntroJourneyState {
 }
 
 export interface ScrollJourneyState {
+  readonly panProgress: number;
+  readonly panSpeed: number;
   readonly saturnAlpha: number;
+  readonly saturnPanFactor: number;
   readonly saturnZOffset: number;
   readonly blackHoleAlpha: number;
+  readonly blackHolePanFactor: number;
   readonly blackHoleZOffset: number;
   readonly sunAlpha: number;
+  readonly sunPanFactor: number;
+  readonly cameraDepthMix: number;
   readonly fovRad: number;
+}
+
+export interface ScrollPanPositions {
+  readonly saturnPos: Vec3Tuple;
+  readonly blackHolePos: Vec3Tuple;
+  readonly sunPos: Vec3Tuple;
 }
 
 export type Vec3Tuple = readonly [number, number, number];
@@ -144,13 +160,12 @@ export interface ResponsiveStageLayout {
 export interface ScenePreloadContext {
   readonly introProgress: number;
   readonly scrollProgress: number;
-  readonly earthLoaded: boolean;
   readonly blackHoleRequested: boolean;
 }
 
 type RgbTuple = readonly [number, number, number];
 
-function createMulberry32(seed: number): () => number {
+export function createMulberry32(seed: number): () => number {
   let state = seed >>> 0;
   return () => {
     state += 0x6d2b79f5;
@@ -867,7 +882,7 @@ const STAGE_TAN_HALF_FOV = Math.tan(STAGE_FOV_RAD / 2);
 
 /**
  * Computes responsive off-center world placements and camera distances for desktop and mobile,
- * with close orbits for Earth, Saturn, and the right-anchored Gargantua accretion disk.
+ * with close orbits for Earth, Saturn, and the left-anchored Gargantua accretion disk.
  */
 export function computeResponsiveStageLayout(aspect: number): ResponsiveStageLayout {
   const safeAspect = Math.max(0.42, Number.isFinite(aspect) && aspect > 0 ? aspect : 16 / 9);
@@ -900,7 +915,7 @@ export function computeResponsiveStageLayout(aspect: number): ResponsiveStageLay
   // Project the lab's framing into world space so the camera, picking and
   // shader all track the same point during the journey to deep sky.
   const landscape = clamp01((safeAspect - 0.6) / 0.85);
-  const x = 0.63 + 0.08 * landscape;
+  const x = 0.37 - 0.08 * landscape;
   const y = 0.57 - 0.035 * landscape;
   const blackHoleHeight = 2 * blackHoleDist * STAGE_TAN_HALF_FOV;
   const blackHolePos: Vec3Tuple = [
@@ -1023,7 +1038,7 @@ export function computeSolarAppearance(introProgress: number, visibility: number
 }
 
 /**
- * Computes the bidirectional scroll transition between Planetario (Saturn, `0`)
+ * Computes the bidirectional lateral camera pan between Planetario (Saturn, `0`)
  * and Cielo profundo (Black Hole, `1`) across the starfield.
  */
 export function computeScrollJourneyState(
@@ -1033,33 +1048,89 @@ export function computeScrollJourneyState(
   const t = clamp01(rawProgress);
 
   if (reducedMotion) {
-    const fade = smoothstep(0.18, 0.82, t);
     return {
-      saturnAlpha: 1 - fade,
+      panProgress: 0,
+      panSpeed: 0,
+      saturnAlpha: 1 - smoothstep(0.16, 0.46, t),
+      saturnPanFactor: 0,
       saturnZOffset: 0,
-      blackHoleAlpha: fade,
+      blackHoleAlpha: smoothstep(0.54, 0.84, t),
+      blackHolePanFactor: 0,
       blackHoleZOffset: 0,
-      sunAlpha: 1 - fade,
+      sunAlpha: 1 - smoothstep(0.16, 0.46, t),
+      sunPanFactor: 0,
+      cameraDepthMix: smoothstep(0.46, 0.54, t),
       fovRad: STAGE_FOV_RAD,
     };
   }
 
-  const saturnAlpha = 1 - smoothstep(0.14, 0.38, t);
-  const saturnZOffset = -36.0 * Math.pow(smoothstep(0.04, 0.42, t), 1.65) + 0;
-  const sunAlpha = 1 - smoothstep(0.12, 0.46, t);
-
-  const arriveRaw = clamp01((t - 0.56) / 0.44);
-  const arriveEase = 1 - Math.pow(1 - arriveRaw, 3);
-  const blackHoleAlpha = smoothstep(0.6, 0.86, t);
-  const blackHoleZOffset = -42.0 * (1 - arriveEase) + 0;
+  const { panProgress, panSpeed } = computePanEnvelope(t, false);
+  const saturnPanFactor = clamp01(panProgress / PAN_RAMP_PROGRESS);
+  const saturnAlpha = 1 - smoothstep(PAN_RAMP_FRACTION, PAN_RAMP_FRACTION + 0.03, t);
+  const blackHolePanFactor = clamp01((1 - panProgress) / PAN_RAMP_PROGRESS);
+  const blackHoleAlpha = smoothstep(1 - PAN_RAMP_FRACTION - 0.03, 1 - PAN_RAMP_FRACTION, t);
+  const sunPanFactor = saturnPanFactor;
+  const sunAlpha = 1 - smoothstep(0.15, 0.34, t);
+  const cameraDepthMix = smoothstep(0.44, 0.56, t);
 
   return {
+    panProgress,
+    panSpeed,
     saturnAlpha,
-    saturnZOffset,
+    saturnPanFactor,
+    saturnZOffset: 0,
     blackHoleAlpha,
-    blackHoleZOffset,
+    blackHolePanFactor,
+    blackHoleZOffset: 0,
     sunAlpha,
+    sunPanFactor,
+    cameraDepthMix,
     fovRad: STAGE_FOV_RAD,
+  };
+}
+
+/**
+ * Computes lateral world positions for Saturn, the Black Hole, and the distant Sun during
+ * a horizontal pan transition so bodies exit past the left edge and enter cleanly from the right.
+ */
+export function computeScrollPanPositions(
+  layout: ResponsiveStageLayout,
+  aspect: number,
+  scroll: ScrollJourneyState,
+): ScrollPanPositions {
+  const safeAspect = Math.max(0.42, Number.isFinite(aspect) && aspect > 0 ? aspect : 16 / 9);
+
+  // Clear rings plus orbiting moons (Mimas ~5.88, Enceladus ~7.57) past the left edge.
+  const saturnOrbitRadius = 7.8 * layout.saturnScale;
+  const saturnMaxDepth = layout.saturnDist + saturnOrbitRadius * 0.65;
+  const saturnMaxHalfWidth = saturnMaxDepth * STAGE_TAN_HALF_FOV * safeAspect;
+  const saturnOffscreenLeftX = -(saturnMaxHalfWidth + saturnOrbitRadius * 1.04);
+
+  // Keep the entire disk off screen until arrival, including the faint outer gas.
+  const bhHalfWidth = layout.blackHoleDist * STAGE_TAN_HALF_FOV * safeAspect;
+  const bhClearanceRadius = 8.6 * layout.blackHoleScale;
+  const blackHoleOffscreenRightX = bhHalfWidth + bhClearanceRadius;
+
+  const sunDepthFromSaturn = layout.saturnDist - layout.sunPos[2];
+  const sunHalfWidth = sunDepthFromSaturn * STAGE_TAN_HALF_FOV * safeAspect;
+  const sunOffscreenLeftX = layout.sunPos[0] - 1.9 * sunHalfWidth;
+
+  return {
+    saturnPos: [
+      lerp(layout.saturnPos[0], saturnOffscreenLeftX, scroll.saturnPanFactor),
+      layout.saturnPos[1],
+      layout.saturnPos[2] + scroll.saturnZOffset,
+    ],
+    blackHolePos: [
+      lerp(layout.blackHolePos[0], blackHoleOffscreenRightX, scroll.blackHolePanFactor),
+      layout.blackHolePos[1],
+      layout.blackHolePos[2] + scroll.blackHoleZOffset,
+    ],
+    sunPos: [
+      lerp(layout.sunPos[0], sunOffscreenLeftX, scroll.sunPanFactor),
+      layout.sunPos[1],
+      layout.sunPos[2],
+    ],
   };
 }
 
@@ -1082,15 +1153,15 @@ export function computeSunLightDirection(
 }
 
 /**
- * Enforces staged model loading: Earth first, Saturn during opening orbit, and
+ * Enforces staged model loading: Earth during the intro, Saturn on departure, and
  * Black Hole only once the user starts scrolling toward Cielo profundo or hovers/selects it.
  */
 export function shouldStartLoadingScene(scene: WebglSceneKind, ctx: ScenePreloadContext): boolean {
   switch (scene) {
     case "earth":
-      return true;
+      return ctx.introProgress < 1;
     case "planetaria":
-      return ctx.earthLoaded || ctx.introProgress >= 0.05;
+      return ctx.introProgress > 0;
     case "black-hole":
       return ctx.scrollProgress >= 0.08 || ctx.blackHoleRequested;
     default:

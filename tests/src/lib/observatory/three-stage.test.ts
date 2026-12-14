@@ -10,6 +10,7 @@ import {
   buildNormalizedModelGroup,
   configureObservatoryRenderer,
   createObservatoryLights,
+  createSaturnLightProbe,
   computeEarthPostProcessMix,
   computeSaturnPostProcessMix,
   polishLoadedModel,
@@ -95,6 +96,21 @@ describe("Observatory shared Three.js stage", () => {
     expect(OBSERVATORY_ENV_INTENSITY).toBe(0.14);
   });
 
+  it("lights a direct Saturn visit with the same warm key and cool bounce without a GPU bake", () => {
+    const probe = createSaturnLightProbe();
+    const irradiance = (x: number, y: number, z: number) =>
+      probe.sh
+        .getIrradianceAt(new THREE.Vector3(x, y, z).normalize(), new THREE.Vector3())
+        .multiplyScalar(probe.intensity);
+    const key = irradiance(22, 9, 10);
+    const bounce = irradiance(-16, -6, -12);
+    expect(key.x).toBeGreaterThan(key.z);
+    expect(key.x).toBeCloseTo(0.016, 2);
+    expect(bounce.z).toBeGreaterThan(bounce.x);
+    expect(bounce.z).toBeLessThan(key.x);
+    expect(bounce.x).toBeGreaterThan(0);
+  });
+
   it("configures renderer color space, tone mapping, exposure, shadows, and clear color", () => {
     const setClearColor = vi.fn();
     const fakeRenderer = {
@@ -175,6 +191,7 @@ describe("Observatory shared Three.js stage", () => {
     expect(sun.material.transparent).toBe(true);
     expect(sun.material.uniforms.uOpacity!.value).toBe(1);
     expect(sun.material.uniforms.uLensLook!.value).toBe(1);
+    expect(sun.material.uniforms.uBloomStrength!.value).toBe(0);
   });
 
   it("renders the solar halo with inverse-power-law optical scattering and straight-line diffraction instead of polar starburst wedges", () => {

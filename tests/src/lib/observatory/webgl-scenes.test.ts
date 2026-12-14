@@ -10,8 +10,9 @@ import {
   computeNormalizedModelScale,
   computeResponsiveStageLayout,
   computeScrollJourneyState,
+  computeScrollPanPositions,
   computeSunLightDirection,
-  createGargantuaFrameBudget,
+  createSceneFrameBudget,
   generateClusterData,
   generateEarthIntroData,
   generateGalaxyData,
@@ -175,15 +176,15 @@ describe("WebGL 3D procedural scenes", () => {
 
   it("maps WebGL scenes to optimized GLB asset URLs and computes safe normalization scales", () => {
     expect(SCENE_MODEL_PATHS.earth).toBe("/models/earth.glb");
-    expect(SCENE_MODEL_PATHS.planetaria).toBe("/models/saturn.glb");
+    expect(SCENE_MODEL_PATHS).not.toHaveProperty("planetaria");
     expect(SCENE_MODEL_PATHS.galaxias).toBe("/models/galaxy.glb");
-    expect(SCENE_MODEL_PATHS["black-hole"]).toBe("/models/black-hole.glb");
+    expect(SCENE_MODEL_PATHS).not.toHaveProperty("black-hole");
     expect(SCENE_MODEL_PATHS).not.toHaveProperty("sun");
 
     expect(getModelUrlForScene("earth")).toBe("/models/earth.glb");
-    expect(getModelUrlForScene("planetaria")).toBe("/models/saturn.glb");
+    expect(getModelUrlForScene("planetaria")).toBeNull();
     expect(getModelUrlForScene("galaxias")).toBe("/models/galaxy.glb");
-    expect(getModelUrlForScene("black-hole")).toBe("/models/black-hole.glb");
+    expect(getModelUrlForScene("black-hole")).toBeNull();
     expect(getModelUrlForScene("nebulosas")).toBeNull();
     expect(getModelUrlForScene("cumulos")).toBeNull();
 
@@ -271,9 +272,21 @@ describe("WebGL 3D procedural scenes", () => {
     expect(getStagePixelRatio(1440, 810, 1, "high", true)).toBe(1);
   });
 
-  it("limits the settled disk to 30 fps without catching up on missed frames", () => {
+  it("preserves at least one sample per CSS pixel on a slow, high-DPI Saturn view", () => {
+    const budget = createSceneFrameBudget();
+    const ratio = getStagePixelRatio(390, 844, 3, "mobile", false);
+    for (let frame = 0; frame < 20; frame++) {
+      const scale = budget.sample(frame * 70, 1 / ratio);
+      expect(scale! * ratio).toBeGreaterThanOrEqual(1);
+    }
+    expect(budget.sample(1400, 1 / ratio)).toBeLessThan(1);
+    budget.reset();
+    expect(budget.sample(1410, 1 / ratio)).toBe(1);
+  });
+
+  it("limits settled scenes to 30 fps without catching up on missed frames", () => {
     for (const hz of [60, 90, 120, 144]) {
-      const budget = createGargantuaFrameBudget();
+      const budget = createSceneFrameBudget();
       let count = 0;
       for (let frame = 0; frame < hz; frame++) {
         if (budget.sample((frame * 1000) / hz) !== null) count++;
@@ -285,7 +298,7 @@ describe("WebGL 3D procedural scenes", () => {
   });
 
   it("reduces GPU load during slow animation and restores detail after pause or recovery", () => {
-    const budget = createGargantuaFrameBudget();
+    const budget = createSceneFrameBudget();
     expect(budget.sample(0)).toBe(1);
     for (let frame = 1; frame <= 10; frame++) budget.sample(frame * 100);
     expect(budget.sample(1100)).toBe(0.5);
@@ -297,11 +310,11 @@ describe("WebGL 3D procedural scenes", () => {
     expect(budget.sample(1580)).toBe(1);
   });
 
-  it("frames Gargantua to the right of the copy at the approved desktop and portrait sizes", () => {
+  it("frames Gargantua to the left of the copy at the approved desktop and portrait sizes", () => {
     for (const [width, height, x, y] of [
-      [1440, 810, 0.71, 0.535],
-      [1643, 1290, 0.6934, 0.5423],
-      [390, 844, 0.63, 0.57],
+      [1440, 810, 0.29, 0.535],
+      [1643, 1290, 0.3066, 0.5423],
+      [390, 844, 0.37, 0.57],
     ] as const) {
       const aspect = width / height;
       const layout = computeResponsiveStageLayout(aspect);
@@ -312,7 +325,7 @@ describe("WebGL 3D procedural scenes", () => {
       expect(centerX).toBeCloseTo(x, 3);
       expect(centerY).toBeCloseTo(y, 3);
       expect(shadowRadius).toBeCloseTo(Math.min(width * 0.19, height * 0.171), 3);
-      expect(centerX * width + shadowRadius).toBeLessThan(width);
+      expect(centerX * width - shadowRadius).toBeGreaterThan(0);
     }
   });
 
@@ -338,6 +351,108 @@ describe("WebGL 3D procedural scenes", () => {
     const reduced = computeScrollJourneyState(0.5, true);
     expect(reduced.saturnZOffset).toBe(0);
     expect(reduced.blackHoleZOffset).toBe(0);
+  });
+
+  it("pans camera and parallax layers horizontally between Saturn and the black hole without Z depth jump", () => {
+    const samples = [0, 0.18, 0.37, 0.44, 0.5, 0.56, 0.63, 0.82, 1];
+    let prevPan = -1;
+    for (const t of samples) {
+      const state = computeScrollJourneyState(t, false);
+      expect(state.saturnZOffset).toBe(0);
+      expect(state.blackHoleZOffset).toBe(0);
+      expect(state.panProgress).toBeGreaterThanOrEqual(prevPan);
+      prevPan = state.panProgress;
+
+      if (t === 0 || t === 1) {
+        expect(state.panSpeed).toBe(0);
+      } else if (t >= 0.37 && t <= 0.63) {
+        expect(state.panSpeed).toBe(1);
+      }
+
+      if (t <= 0.37) {
+        expect(state.saturnAlpha).toBe(1);
+        expect(state.cameraDepthMix).toBe(0);
+      }
+      if (t >= 0.41 && t <= 0.59) {
+        expect(state.saturnAlpha).toBe(0);
+        expect(state.blackHoleAlpha).toBe(0);
+      }
+      if (t >= 0.63) {
+        expect(state.blackHoleAlpha).toBe(1);
+        expect(state.cameraDepthMix).toBe(1);
+      }
+    }
+
+    const midpoint = computeScrollJourneyState(0.5, false);
+    expect(midpoint.saturnAlpha).toBe(0);
+    expect(midpoint.blackHoleAlpha).toBe(0);
+    expect(midpoint.panSpeed).toBe(1);
+
+    const reducedMid = computeScrollJourneyState(0.5, true);
+    expect(reducedMid.panProgress).toBe(0);
+    expect(reducedMid.panSpeed).toBe(0);
+    expect(reducedMid.saturnPanFactor).toBe(0);
+    expect(reducedMid.blackHolePanFactor).toBe(0);
+    expect(reducedMid.sunPanFactor).toBe(0);
+    expect(reducedMid.saturnZOffset).toBe(0);
+    expect(reducedMid.blackHoleZOffset).toBe(0);
+    expect(reducedMid.saturnAlpha).toBe(0);
+    expect(reducedMid.blackHoleAlpha).toBe(0);
+    expect(reducedMid.cameraDepthMix).toBeCloseTo(0.5, 5);
+    expect(computeScrollJourneyState(0.45, true).cameraDepthMix).toBe(0);
+    expect(computeScrollJourneyState(0.55, true).cameraDepthMix).toBe(1);
+
+    const tanHalfFov = Math.tan(0.768 / 2);
+    for (const aspect of [1280 / 720, 2560 / 1080, 390 / 844]) {
+      const layout = computeResponsiveStageLayout(aspect);
+
+      const startPos = computeScrollPanPositions(layout, aspect, computeScrollJourneyState(0));
+      expect(startPos.saturnPos).toEqual(layout.saturnPos);
+      expect(startPos.sunPos).toEqual(layout.sunPos);
+
+      const earlyPos = computeScrollPanPositions(layout, aspect, computeScrollJourneyState(0.2));
+      const exitPos = computeScrollPanPositions(layout, aspect, computeScrollJourneyState(0.37));
+      expect(earlyPos.saturnPos[0]).toBeLessThan(startPos.saturnPos[0]);
+      expect(exitPos.saturnPos[0]).toBeLessThan(earlyPos.saturnPos[0]);
+      expect(earlyPos.sunPos[0]).toBeLessThan(startPos.sunPos[0]);
+      expect(exitPos.sunPos[0]).toBeLessThan(earlyPos.sunPos[0]);
+      expect(earlyPos.saturnPos[1]).toBe(layout.saturnPos[1]);
+      expect(earlyPos.saturnPos[2]).toBe(layout.saturnPos[2]);
+      expect(earlyPos.sunPos[1]).toBe(layout.sunPos[1]);
+      expect(earlyPos.sunPos[2]).toBe(layout.sunPos[2]);
+
+      const saturnOrbitRadius = 7.8 * layout.saturnScale;
+      const saturnMaxHalfWidth =
+        (layout.saturnDist + saturnOrbitRadius * 0.65) * tanHalfFov * aspect;
+      expect(exitPos.saturnPos[0] + 7.57 * layout.saturnScale).toBeLessThan(-saturnMaxHalfWidth);
+
+      const enterPos = computeScrollPanPositions(layout, aspect, computeScrollJourneyState(0.63));
+      const bhHalfWidth = layout.blackHoleDist * tanHalfFov * aspect;
+      expect(enterPos.blackHolePos[0] - (14.0 / 4.25) * layout.blackHoleScale).toBeGreaterThan(
+        bhHalfWidth,
+      );
+
+      const approachPos = computeScrollPanPositions(
+        layout,
+        aspect,
+        computeScrollJourneyState(0.81),
+      );
+      const endPos = computeScrollPanPositions(layout, aspect, computeScrollJourneyState(1));
+      expect(approachPos.blackHolePos[0]).toBeLessThan(enterPos.blackHolePos[0]);
+      expect(endPos.blackHolePos[0]).toBeLessThan(approachPos.blackHolePos[0]);
+      expect(approachPos.blackHolePos[1]).toBe(layout.blackHolePos[1]);
+      expect(approachPos.blackHolePos[2]).toBe(layout.blackHolePos[2]);
+      expect(endPos.blackHolePos).toEqual(layout.blackHolePos);
+
+      const reducedPos = computeScrollPanPositions(
+        layout,
+        aspect,
+        computeScrollJourneyState(0.5, true),
+      );
+      expect(reducedPos.saturnPos).toEqual(layout.saturnPos);
+      expect(reducedPos.blackHolePos).toEqual(layout.blackHolePos);
+      expect(reducedPos.sunPos).toEqual(layout.sunPos);
+    }
   });
 
   it("aligns directional light vector to apparent Sun position relative to active body", () => {
@@ -370,14 +485,15 @@ describe("WebGL 3D procedural scenes", () => {
     const opening = {
       introProgress: 0,
       scrollProgress: 0,
-      earthLoaded: false,
       blackHoleRequested: false,
     };
     expect(shouldStartLoadingScene("earth", opening)).toBe(true);
     expect(shouldStartLoadingScene("planetaria", opening)).toBe(false);
     expect(shouldStartLoadingScene("black-hole", opening)).toBe(false);
 
-    const duringOrbit = { ...opening, earthLoaded: true, introProgress: 0.1 };
+    const duringOrbit = { ...opening, introProgress: 0.1 };
+    expect(shouldStartLoadingScene("planetaria", { ...opening, introProgress: 0.001 })).toBe(true);
+    expect(shouldStartLoadingScene("earth", { ...opening, introProgress: 1 })).toBe(false);
     expect(shouldStartLoadingScene("planetaria", duringOrbit)).toBe(true);
     expect(shouldStartLoadingScene("black-hole", duringOrbit)).toBe(false);
 

@@ -112,6 +112,7 @@ export function createSolarDisc() {
       uOpacity: { value: 1 },
       uHaloRatio: { value: haloRatio },
       uLensLook: { value: 1 },
+      uBloomStrength: { value: 0 },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -124,7 +125,7 @@ export function createSolarDisc() {
     `,
     fragmentShader: `
       varying vec2 vUv;
-      uniform float uOpacity, uHaloRatio, uLensLook;
+      uniform float uOpacity, uHaloRatio, uLensLook, uBloomStrength;
 
       // Moffat / inverse-power-law scattering models real glass veiling glare without Gaussian plateaus.
       vec2 opticalAureole(float r, float innerScale, float outerScale) {
@@ -196,6 +197,11 @@ export function createSolarDisc() {
           vec3(1.0, 0.92, 0.78) * (0.76 * saturnHalo.x) +
           vec3(0.74, 0.83, 0.98) * (0.14 * saturnHalo.y) +
           vec3(0.98, 0.96, 0.95) * saturnSpikes * (0.095 * saturnSpikeEnv);
+        // Fit the near, middle and outer glow of the old full-screen bloom
+        // to the Sun's angular radius. Only the solar quad pays for it.
+        float bloom = 5.6 * exp(-0.51 * r * r) + 0.62 * exp(-0.054 * r * r)
+                    + 0.09 * exp(-0.013 * r * r);
+        saturnRadiance += vec3(1., .98, .96) * uBloomStrength * bloom;
         saturnRadiance *= saturnFade;
 
         vec3 radiance = mix(saturnRadiance, earthRadiance, uLensLook);
@@ -289,35 +295,52 @@ export function updateSolarLensFlare(
   return uniforms.intensity.value > 0.005;
 }
 
-/**
- * Bakes a lightweight space-calibrated PMREM environment map for specular depth.
- */
+const SPACE_BACKGROUND = 0x02040a;
+
+function getSpaceLightPatches() {
+  return [
+    {
+      radius: 4,
+      color: new THREE.Color(6, 5.4, 4.5),
+      position: SUN_DIRECTION.clone().multiplyScalar(25),
+    },
+    { radius: 6, color: new THREE.Color(0.35, 0.55, 1), position: new THREE.Vector3(-16, -6, -12) },
+    { radius: 5, color: new THREE.Color(0.42, 0.62, 0.95), position: new THREE.Vector3(0, 20, -4) },
+  ];
+}
+
+// Saturn's matte surface only needs the diffuse component on direct entry.
+// Integrate each patch by its solid angle instead of filtering six cube faces.
+export function createSaturnLightProbe(): THREE.LightProbe {
+  const probe = new THREE.LightProbe();
+  probe.intensity = OBSERVATORY_ENV_INTENSITY * computeSaturnPostProcessMix(1).environmentScale;
+  const background = new THREE.Color(SPACE_BACKGROUND);
+  const coefficients = probe.sh.coefficients;
+  coefficients[0]!.setFromColor(background).multiplyScalar(Math.sqrt(4 * Math.PI));
+  const basis: number[] = [];
+  for (const { radius, color, position } of getSpaceLightPatches()) {
+    const solidAngle = 2 * Math.PI * (1 - Math.sqrt(1 - radius ** 2 / position.lengthSq()));
+    THREE.SphericalHarmonics3.getBasisAt(position.normalize(), basis);
+    const radiance = new THREE.Vector3().setFromColor(color.sub(background));
+    coefficients.forEach((value, i) => value.addScaledVector(radiance, solidAngle * basis[i]!));
+  }
+  return probe;
+}
+
+/** Bake the full environment for Earth's specular reflections. */
 export function createSpaceEnvironmentTexture(
   renderer: THREE.WebGLRenderer,
 ): THREE.WebGLRenderTarget {
   const envScene = new THREE.Scene();
-  envScene.background = new THREE.Color(0x02040a);
-
-  const keyPatch = new THREE.Mesh(
-    new THREE.SphereGeometry(4, 16, 12),
-    new THREE.MeshBasicMaterial({ color: new THREE.Color(6.0, 5.4, 4.5) }),
-  );
-  keyPatch.position.copy(SUN_DIRECTION).multiplyScalar(25);
-  envScene.add(keyPatch);
-
-  const bouncePatch = new THREE.Mesh(
-    new THREE.SphereGeometry(6, 16, 12),
-    new THREE.MeshBasicMaterial({ color: new THREE.Color(0.35, 0.55, 1.0) }),
-  );
-  bouncePatch.position.set(-16, -6, -12);
-  envScene.add(bouncePatch);
-
-  const zenithPatch = new THREE.Mesh(
-    new THREE.SphereGeometry(5, 16, 12),
-    new THREE.MeshBasicMaterial({ color: new THREE.Color(0.42, 0.62, 0.95) }),
-  );
-  zenithPatch.position.set(0, 20, -4);
-  envScene.add(zenithPatch);
+  envScene.background = new THREE.Color(SPACE_BACKGROUND);
+  for (const { radius, color, position } of getSpaceLightPatches()) {
+    const patch = new THREE.Mesh(
+      new THREE.SphereGeometry(radius, 16, 12),
+      new THREE.MeshBasicMaterial({ color }),
+    );
+    patch.position.copy(position);
+    envScene.add(patch);
+  }
 
   const pmrem = new THREE.PMREMGenerator(renderer);
   const renderTarget = pmrem.fromScene(envScene, 0.04);

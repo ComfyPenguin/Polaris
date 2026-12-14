@@ -5,6 +5,7 @@ import { LiveAnnouncerProvider } from "@/components/a11y/live-announcer";
 
 const mockUseReducedMotion = vi.fn(() => false);
 const mockSearchParams = vi.fn(() => new URLSearchParams());
+let reportSaturnReady: (ready: boolean) => void;
 
 vi.mock("next/navigation", () => ({
   useSearchParams: () => mockSearchParams(),
@@ -24,23 +25,29 @@ vi.mock("@/components/observatory/starfield-canvas", () => ({
     paused: boolean;
     reducedMotion: boolean;
     onSceneClick?: () => void;
-  }) => (
-    <div
-      data-testid="mock-starfield-canvas"
-      data-intro={String(props.introProgress)}
-      data-intro-active={String(props.isIntroActive)}
-      data-scroll-progress={String(props.scrollProgress)}
-      data-black-hole-requested={String(props.blackHoleRequested)}
-      data-model-source={String(props.modelSource)}
-      data-paused={String(props.paused)}
-      data-reduced={String(props.reducedMotion)}
-      onClick={props.onSceneClick}
-    />
-  ),
+    onSaturnReadyChange: (ready: boolean) => void;
+  }) => {
+    reportSaturnReady = props.onSaturnReadyChange;
+    return (
+      <div
+        data-testid="mock-starfield-canvas"
+        data-intro={String(props.introProgress)}
+        data-intro-active={String(props.isIntroActive)}
+        data-scroll-progress={String(props.scrollProgress)}
+        data-black-hole-requested={String(props.blackHoleRequested)}
+        data-model-source={String(props.modelSource)}
+        data-paused={String(props.paused)}
+        data-reduced={String(props.reducedMotion)}
+        onClick={props.onSceneClick}
+      />
+    );
+  },
 }));
 
 vi.mock("@/components/observatory/galaxy", () => ({
   default: (props: {
+    panOffset?: number;
+    panVelocity?: number;
     density: number;
     disableAnimation: boolean;
     hueShift: number;
@@ -50,6 +57,8 @@ vi.mock("@/components/observatory/galaxy", () => ({
   }) => (
     <div
       data-testid="mock-galaxy"
+      data-pan-offset={String(props.panOffset ?? 0)}
+      data-pan-velocity={String(props.panVelocity ?? 0)}
       data-density={props.density}
       data-frozen={String(props.disableAnimation)}
       data-hue={props.hueShift}
@@ -117,10 +126,56 @@ describe("ObservatoryHero", () => {
     fireEvent.scroll(window);
     expect(canvas).toHaveAttribute("data-intro", "0");
     expect(screen.getByRole("button", { name: "Entrar al observatorio" })).toBeVisible();
+    expect(screen.queryByRole("img", { name: /Saturno/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Ir a cielo profundo" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Entrar al observatorio" }));
     await waitFor(() => expect(Number(canvas.dataset.intro)).toBeGreaterThan(0));
     expect(Number(canvas.dataset.intro)).toBeLessThan(1);
+  });
+
+  it("shows the Saturn preview until WebGL draws, pauses sky animation while covered, and hides it in deep sky", async () => {
+    mockUseReducedMotion.mockReturnValue(true);
+    const { rerender } = renderHero();
+    const galaxy = await screen.findByTestId("mock-galaxy");
+    const canvas = await screen.findByTestId("mock-starfield-canvas");
+
+    fireEvent.click(screen.getByRole("button", { name: "Entrar al observatorio" }));
+    await screen.findByRole("button", { name: "Ir a cielo profundo" });
+
+    mockUseReducedMotion.mockReturnValue(false);
+    rerender(
+      <LiveAnnouncerProvider>
+        <ObservatoryHero />
+      </LiveAnnouncerProvider>,
+    );
+
+    expect(screen.getByRole("heading", { name: "Planetario" })).toBeVisible();
+    const preview = screen.getByRole("img", { name: /Saturno/ });
+    expect(preview).toBeVisible();
+    expect(preview).toHaveAttribute("fetchpriority", "high");
+    expect(preview).toHaveAttribute("src", "/saturn.webp");
+    expect(canvas).toHaveAttribute("data-paused", "true");
+    expect(galaxy).toHaveAttribute("data-frozen", "true");
+
+    act(() => reportSaturnReady(true));
+    expect(screen.queryByRole("img", { name: /Saturno/ })).toBeNull();
+    expect(canvas).toHaveAttribute("data-paused", "false");
+    expect(galaxy).toHaveAttribute("data-frozen", "false");
+
+    act(() => reportSaturnReady(false));
+    expect(screen.getByRole("img", { name: /Saturno/ })).toBeVisible();
+    expect(canvas).toHaveAttribute("data-paused", "true");
+    expect(galaxy).toHaveAttribute("data-frozen", "true");
+
+    mockUseReducedMotion.mockReturnValue(true);
+    rerender(
+      <LiveAnnouncerProvider>
+        <ObservatoryHero />
+      </LiveAnnouncerProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Ir a cielo profundo" }));
+    await screen.findByRole("button", { name: "Volver a Saturno" });
+    expect(screen.queryByRole("img", { name: /Saturno/ })).toBeNull();
   });
 
   it("travels by button between Saturn and deep sky, with category photos at each stop", async () => {
@@ -155,6 +210,58 @@ describe("ObservatoryHero", () => {
     expect(screen.getByRole("button", { name: "Entrar al observatorio" })).toBeVisible();
   });
 
+  it("pans the Galaxy starfield laterally with directional trail velocity unless reduced motion is enabled", async () => {
+    mockUseReducedMotion.mockReturnValue(true);
+    const { rerender } = renderHero();
+    const galaxy = await screen.findByTestId("mock-galaxy");
+    expect(galaxy.dataset.panOffset).toBe("0");
+    expect(galaxy.dataset.panVelocity).toBe("0");
+
+    fireEvent.click(screen.getByRole("button", { name: "Entrar al observatorio" }));
+    await screen.findByRole("button", { name: "Ir a cielo profundo" });
+    expect(galaxy.dataset.panOffset).toBe("0");
+    expect(galaxy.dataset.panVelocity).toBe("0");
+
+    fireEvent.click(screen.getByRole("button", { name: "Ir a cielo profundo" }));
+    await screen.findByRole("button", { name: "Volver a Saturno" });
+    expect(galaxy.dataset.panOffset).toBe("0");
+    expect(galaxy.dataset.panVelocity).toBe("0");
+
+    fireEvent.click(screen.getByRole("button", { name: "Volver a Saturno" }));
+    await screen.findByRole("button", { name: "Ir a cielo profundo" });
+
+    mockUseReducedMotion.mockReturnValue(false);
+    rerender(
+      <LiveAnnouncerProvider>
+        <ObservatoryHero />
+      </LiveAnnouncerProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Ir a cielo profundo" }));
+    await waitFor(() => {
+      expect(Number(galaxy.dataset.panOffset)).toBeGreaterThan(0);
+      expect(Number(galaxy.dataset.panVelocity)).toBeGreaterThan(0);
+    });
+  });
+
+  it("reverses trail velocity when panning back from deep sky to Saturn", async () => {
+    mockUseReducedMotion.mockReturnValue(true);
+    const { rerender } = renderHero();
+    const galaxy = await screen.findByTestId("mock-galaxy");
+    fireEvent.click(screen.getByRole("button", { name: "Entrar al observatorio" }));
+    await screen.findByRole("button", { name: "Ir a cielo profundo" });
+    fireEvent.click(screen.getByRole("button", { name: "Ir a cielo profundo" }));
+    await screen.findByRole("button", { name: "Volver a Saturno" });
+
+    mockUseReducedMotion.mockReturnValue(false);
+    rerender(
+      <LiveAnnouncerProvider>
+        <ObservatoryHero />
+      </LiveAnnouncerProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Volver a Saturno" }));
+    await waitFor(() => expect(Number(galaxy.dataset.panVelocity)).toBeLessThan(0));
+  });
+
   it("credits the Earth and Saturn models and identifies the procedural black hole", async () => {
     renderHero();
     await screen.findByTestId("mock-starfield-canvas");
@@ -169,7 +276,14 @@ describe("ObservatoryHero", () => {
       "https://sketchfab.com/3d-models/earth-moon-8k-our-only-home-7d4d3a2df14c4b60a2b2e3546653f94a",
     );
     expect(screen.queryByText(/SebastianSosnowski/i)).not.toBeInTheDocument();
-    expect(screen.getByText("Nestaeric")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Nestaeric" })).toHaveAttribute(
+      "href",
+      "https://sketchfab.com/3d-models/saturn-c09a1970148c43ad99db134a9d6d00b5",
+    );
+    expect(screen.getByRole("link", { name: "CC-BY-4.0" })).toHaveAttribute(
+      "href",
+      "https://creativecommons.org/licenses/by/4.0/",
+    );
     expect(screen.getByText(/Gargantua.*procedimental/i)).toBeVisible();
     expect(screen.queryByRole("link", { name: /Gargantua/i })).not.toBeInTheDocument();
     expect(screen.getAllByText(/CC-BY-4\.0/i).length).toBeGreaterThan(0);

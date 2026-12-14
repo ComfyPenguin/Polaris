@@ -67,6 +67,8 @@ export interface GalaxyProps extends HTMLAttributes<HTMLDivElement> {
   backgroundColor?: string;
   opacity?: number;
   dpr?: number;
+  panOffset?: number;
+  panVelocity?: number;
 }
 
 type RGB = [number, number, number];
@@ -99,6 +101,8 @@ type Settings = {
   backgroundColor?: string;
   opacity: number;
   dpr?: number;
+  panOffset: number;
+  panVelocity: number;
 };
 
 type Program = { program: WebGLProgram; uniforms: Record<string, WebGLUniformLocation | null> };
@@ -146,6 +150,8 @@ uniform float uReveal;
 uniform float uMode;
 uniform vec3 uBackground;
 uniform float uOpacity;
+uniform float uPanOffset;
+uniform float uPanVelocity;
 out vec4 outColor;
 
 #define STAR_COLOR_CUTOFF 0.2
@@ -178,7 +184,8 @@ vec3 hsv2rgb(vec3 c) {
   return c.z * mix(K.xxx, clamp(p - K.xxx, 0.0, 1.0), c.y);
 }
 
-float Star(vec2 uv, float flare, vec2 radial, float invReach) {
+float Star(vec2 uv, float flare, vec2 radial, float invReach, float trailCells, float trailWeight, float pxCell) {
+  vec2 origUv = uv;
 #ifdef WARP
   float along = dot(uv, radial);
   float d = sqrt(max(dot(uv, uv) - uSquash * along * along, 0.0));
@@ -195,15 +202,33 @@ float Star(vec2 uv, float flare, vec2 radial, float invReach) {
 #ifdef WARP
   m *= mix(1.0, 1.0 - smoothstep(0.55, 1.0, length(uv) * invReach), min(uWarp * 4.0, 1.0));
 #endif
+  if (trailWeight > 0.001 && abs(trailCells) > 0.001) {
+    float tTrail = clamp(origUv.x / trailCells, 0.0, 1.0);
+    vec2 segDelta = vec2(origUv.x - tTrail * trailCells, origUv.y);
+    float dSeg = length(segDelta);
+    float perp = abs(origUv.y);
+    float lineRadius = max(uStarGlow * 3.2, pxCell * 1.05) * mix(1.0, 0.38, tTrail);
+    float crossProfile = exp(-pow(perp / max(lineRadius, 0.0005), 1.65));
+    float softHalo = (uStarGlow * 1.15 * mix(1.0, 0.30, tTrail)) / (dSeg + pxCell * 1.0);
+    softHalo *= 1.0 - smoothstep(0.10, 0.52, dSeg * invReach);
+    float dirSign = trailCells >= 0.0 ? 1.0 : -1.0;
+    float headCap = smoothstep(-pxCell * 1.3, pxCell * 0.4, origUv.x * dirSign);
+    float headEnvelope = pow(1.0 - tTrail, 1.65) * (1.0 - smoothstep(0.75, 1.0, tTrail));
+    float trailVal = (crossProfile * 0.42 + softHalo) * headCap * headEnvelope;
+    m = mix(m, max(m * 0.75, trailVal), trailWeight);
+  }
   return m;
 }
 
-vec3 StarLayer(vec2 uv, vec2 radial, vec2 repelAt, float pushCells, float spread) {
+vec3 StarLayer(vec2 uv, vec2 radial, vec2 repelAt, float pushCells, float spread, float trailCells, float trailWeight, float pxCell) {
   vec3 col = vec3(0.0);
   vec2 gv = fract(uv) - 0.5;
   vec2 id = floor(uv);
+  int span = trailWeight > 0.001 && abs(trailCells) > 0.001 ? int(ceil(abs(trailCells))) : 0;
+  int minX = span > 0 && trailCells > 0.001 ? -min(span, 7) - 1 : -1;
+  int maxX = span > 0 && trailCells < -0.001 ? min(span, 7) + 1 : 1;
   for (int y = -1; y <= 1; y++) {
-    for (int x = -1; x <= 1; x++) {
+    for (int x = minX; x <= maxX; x++) {
       vec2 offset = vec2(float(x), float(y));
       vec2 si = id + offset;
       float seed = Hash21(si);
@@ -238,11 +263,21 @@ vec3 StarLayer(vec2 uv, vec2 radial, vec2 repelAt, float pushCells, float spread
       shift = away * (moved / max(dist, 0.0001));
       invReach = 1.0 / (1.0 - moved);
 #endif
-      float star = Star(gv - offset - pad - shift, flareSize, radial, invReach);
+      float brightGate = smoothstep(0.56, 0.94, size);
+      float star = Star(
+        gv - offset - pad - shift,
+        flareSize,
+        radial,
+        invReach,
+        trailCells * brightGate,
+        trailWeight * brightGate,
+        pxCell
+      );
       // Keep the brightness cycle independent of the almost stationary backdrop.
       float twinkle = trisn(uTime * 0.23 + seed * 6.2831) * 0.5 + 1.0;
       twinkle = mix(1.0, twinkle, uTwinkleIntensity);
-      col += star * twinkle * size * base;
+      float motionVisibility = mix(1.0, smoothstep(0.38, 0.85, size), trailWeight * 0.82);
+      col += star * twinkle * size * motionVisibility * base;
     }
   }
   return col;
@@ -279,14 +314,21 @@ void main() {
 
   vec3 col = vec3(0.0);
   float layers = float(uLayers);
+  float trailWeight = smoothstep(0.28, 0.92, abs(uPanVelocity));
+  float velDir = uPanVelocity >= 0.0 ? 1.0 : -1.0;
   for (int k = 0; k < ${MAX_LAYERS}; k++) {
     if (k >= uLayers) break;
     float i = float(k) / layers;
     float depth = fract(i + uDepth);
     float scale = mix(20.0 * uDensity, 0.5 * uDensity, depth);
     float fade = depth * (1.0 - smoothstep(0.9, 1.0, depth));
+    if (fade <= 0.0001) continue;
+    float layerParallax = mix(0.45, 1.25, depth);
+    vec2 layerUv = uv + vec2(uPanOffset * layerParallax, 0.0);
+    float trailCells = clamp(velDir * trailWeight * mix(0.08, 0.34, depth) * scale, -5.5, 5.5);
+    float pxCell = max(0.004, scale / max(uResolution.y, 1.0));
     vec2 offset = vec2(i * 453.32);
-    col += StarLayer(uv * scale + offset, radial, repelAt * scale + offset, push * scale, 1.0 / (scale * radius)) * fade;
+    col += StarLayer(layerUv * scale + offset, radial, repelAt * scale + offset, push * scale, 1.0 / (scale * radius), trailCells, trailWeight, pxCell) * fade;
   }
   col *= uReveal;
 
@@ -368,6 +410,8 @@ const Galaxy = ({
   backgroundColor,
   opacity = 1,
   dpr,
+  panOffset = 0,
+  panVelocity = 0,
   className = "",
   style,
   ...rest
@@ -404,6 +448,8 @@ const Galaxy = ({
     backgroundColor,
     opacity: clamp(opacity, 0, 1),
     dpr,
+    panOffset: Number.isFinite(panOffset) ? panOffset : 0,
+    panVelocity: clamp(Number.isFinite(panVelocity) ? panVelocity : 0, -1.5, 1.5),
   };
   const settingsRef = useRef(settings);
 
@@ -494,6 +540,7 @@ const Galaxy = ({
     };
     let raf = 0;
     let last = 0;
+    let drawnSettings: Settings | undefined;
     let visible = true;
 
     const render = () => {
@@ -547,6 +594,8 @@ const Galaxy = ({
       gl.uniform1f(u.uMode ?? null, mode);
       gl.uniform3fv(u.uBackground ?? null, background);
       gl.uniform1f(u.uOpacity ?? null, s.opacity);
+      gl.uniform1f(u.uPanOffset ?? null, s.panOffset);
+      gl.uniform1f(u.uPanVelocity ?? null, s.panVelocity);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     };
 
@@ -554,6 +603,21 @@ const Galaxy = ({
       raf = 0;
       if (!visible || document.hidden) return;
       const s = settingsRef.current;
+      // Slow twinkling needs fewer full-screen draws. New settings (including
+      // every pan step) and pointer-driven effects always get the next frame.
+      const twinkleOnly =
+        !s.intro &&
+        !s.clickWarp &&
+        !s.mouseInteraction &&
+        !s.starSpeed &&
+        !s.rotationSpeed &&
+        !s.panVelocity &&
+        !state.boost;
+      if (twinkleOnly && s === drawnSettings && last && now - last < 1000 / 24 - 0.5) {
+        raf = requestAnimationFrame(frame);
+        return;
+      }
+      drawnSettings = s;
       const dt = last ? clamp((now - last) / 1000, 0.0005, 0.05) : 1 / 60;
       last = now;
       const motion = s.disableAnimation || reduce ? 0 : 1;
@@ -596,9 +660,12 @@ const Galaxy = ({
       const width = Math.max(1, container.clientWidth);
       const height = Math.max(1, container.clientHeight);
       const ratio = Math.min(s.dpr || window.devicePixelRatio || 1, 2);
-      canvas.width = Math.max(1, Math.round(width * ratio));
-      canvas.height = Math.max(1, Math.round(height * ratio));
-      render();
+      const nextWidth = Math.max(1, Math.round(width * ratio));
+      const nextHeight = Math.max(1, Math.round(height * ratio));
+      if (canvas.width === nextWidth && canvas.height === nextHeight) return;
+      canvas.width = nextWidth;
+      canvas.height = nextHeight;
+      last = 0;
       wake();
     };
 
@@ -641,7 +708,9 @@ const Galaxy = ({
     const resizeObserver = new ResizeObserver(resize);
     resizeObserver.observe(container);
     const intersection = new IntersectionObserver((entries) => {
-      visible = entries.some((entry) => entry.isIntersecting);
+      const nextVisible = entries.some((entry) => entry.isIntersecting);
+      if (nextVisible === visible) return;
+      visible = nextVisible;
       if (visible) {
         last = 0;
         wake();
@@ -671,7 +740,6 @@ const Galaxy = ({
         resize();
         return;
       }
-      if (!raf) render();
       wake();
     };
 

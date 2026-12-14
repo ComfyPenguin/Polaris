@@ -11,9 +11,10 @@ import {
   type CelestialCategoryId,
   OBSERVATORY_CATEGORIES,
 } from "@/lib/observatory/catalog-preview";
+import { STARFIELD_PAN_SPAN, computePanEnvelope } from "@/lib/observatory/pan-curve";
 
 const INTRO_DURATION_SECONDS = 5.4;
-const DEEP_SKY_DURATION_SECONDS = 2.8;
+const DEEP_SKY_DURATION_SECONDS = 2.1;
 type Stop = 0 | 1 | 2; // Earth, Saturn, deep sky
 
 const Galaxy = dynamic(() => import("@/components/observatory/galaxy"), { ssr: false });
@@ -41,10 +42,12 @@ export function ObservatoryHero() {
   const { announce } = useLiveAnnouncer();
 
   const [destination, setDestination] = useState<Stop>(0);
-  const [progress, setProgress] = useState(0);
-  const progressRef = useRef(0);
+  const [progress, setProgress] = useState<number>(0);
+  const progressRef = useRef<number>(0);
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const focusOnArrival = useRef(false);
   const [blackHoleRequested, setBlackHoleRequested] = useState(false);
+  const [saturnReady, setSaturnReady] = useState(false);
   const [pauseOverride, setPauseOverride] = useState<boolean | null>(null);
   const [exploreNoticeCategoryId, setExploreNoticeCategoryId] =
     useState<CelestialCategoryId | null>(null);
@@ -56,6 +59,7 @@ export function ObservatoryHero() {
   const isDeepSky = scrollProgress >= 0.5;
   const current = isDeepSky ? OBSERVATORY_CATEGORIES[1]! : OBSERVATORY_CATEGORIES[0]!;
   const effectivePaused = pauseOverride ?? reducedMotion;
+  const showSaturnPoster = !isIntroActive && !isDeepSky && !saturnReady;
 
   useEffect(() => {
     const from = progressRef.current;
@@ -79,11 +83,15 @@ export function ObservatoryHero() {
   }, [announce, destination, reducedMotion]);
 
   useEffect(() => {
-    if (destination !== 0 && !isTraveling) headingRef.current?.focus({ preventScroll: true });
-  }, [destination, isTraveling]);
+    if (focusOnArrival.current && !isTraveling) {
+      headingRef.current?.focus({ preventScroll: true });
+      focusOnArrival.current = false;
+    }
+  }, [isTraveling]);
 
   function travelTo(next: Stop) {
     if (isTraveling) return;
+    focusOnArrival.current = true;
     setExploreNoticeCategoryId(null);
     if (next === 2) setBlackHoleRequested(true);
     setDestination(next);
@@ -117,10 +125,16 @@ export function ObservatoryHero() {
         : "RA 23h 14m · DEC -06° 42′ · PLANETARIO";
 
   const isCruisingToSaturn = !reducedMotion && introProgress > 0.32 && introProgress < 0.92;
-  const scrollCopyOpacity =
-    scrollProgress < 0.5
-      ? 1 - smoothstep(0.18, 0.36, scrollProgress)
-      : smoothstep(0.64, 0.82, scrollProgress);
+  const saturnScrimOpacity = 1 - smoothstep(0.03, 0.2, scrollProgress);
+  const deepSkyScrimOpacity = smoothstep(0.78, 0.97, scrollProgress);
+  const scrollCopyOpacity = scrollProgress < 0.5 ? saturnScrimOpacity : deepSkyScrimOpacity;
+  const panEnvelope = computePanEnvelope(scrollProgress, reducedMotion);
+  const starfieldPanOffset = panEnvelope.panProgress * STARFIELD_PAN_SPAN;
+  const starfieldPanDirection = destination === 2 ? 1 : -1;
+  const starfieldPanVelocity =
+    isTraveling && !isIntroActive && !reducedMotion
+      ? panEnvelope.panSpeed * starfieldPanDirection
+      : 0;
 
   const transition = reducedMotion
     ? { duration: 0 }
@@ -137,6 +151,8 @@ export function ObservatoryHero() {
         <Galaxy
           aria-hidden="true"
           className="pointer-events-none absolute inset-0"
+          panOffset={starfieldPanOffset}
+          panVelocity={starfieldPanVelocity}
           density={1.15}
           glowIntensity={0.2}
           flareIntensity={0}
@@ -152,7 +168,7 @@ export function ObservatoryHero() {
           mouseInteraction={false}
           intro={false}
           transparent={false}
-          disableAnimation={effectivePaused || reducedMotion}
+          disableAnimation={effectivePaused || reducedMotion || showSaturnPoster}
           dpr={1}
         />
         {/* Shared 3D WebGL stage */}
@@ -162,21 +178,37 @@ export function ObservatoryHero() {
             isIntroActive={isIntroActive}
             scrollProgress={scrollProgress}
             blackHoleRequested={blackHoleRequested}
-            paused={effectivePaused}
+            paused={effectivePaused || showSaturnPoster}
             reducedMotion={reducedMotion}
+            onSaturnReadyChange={setSaturnReady}
             onSceneClick={isIntroActive || isTraveling ? undefined : handleExploreCategory}
           />
+          {showSaturnPoster && (
+            <picture className="pointer-events-none absolute inset-0 bg-black">
+              <source media="(max-aspect-ratio: 3/5)" srcSet="/saturn-mobile.webp" />
+              <source media="(aspect-ratio < 1/1)" srcSet="/saturn-tablet.webp" />
+              <source media="(min-aspect-ratio: 2/1)" srcSet="/saturn-wide.webp" />
+              <img
+                src="/saturn.webp"
+                alt="Saturno a contraluz con sus anillos de hielo"
+                width={1440}
+                height={810}
+                fetchPriority="high"
+                className="h-full w-full object-cover object-[83.5%_78%] portrait:object-[81%_88%]"
+              />
+            </picture>
+          )}
         </div>
 
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 bg-[linear-gradient(90deg,rgba(0,0,0,0.55),transparent_65%)] mask-[linear-gradient(180deg,transparent_24%,black_38%)]"
-          style={{ opacity: 1 - smoothstep(0.18, 0.82, scrollProgress) }}
+          style={{ opacity: saturnScrimOpacity }}
         />
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-[linear-gradient(0deg,rgba(0,0,0,0.92)_20%,transparent_54%)] md:bg-[radial-gradient(ellipse_at_0%_75%,rgba(0,0,0,0.72),transparent_55%)]"
-          style={{ opacity: smoothstep(0.18, 0.82, scrollProgress) }}
+          className="pointer-events-none absolute inset-0 bg-[linear-gradient(0deg,rgba(0,0,0,0.92)_20%,transparent_54%)] md:bg-[radial-gradient(ellipse_at_100%_75%,rgba(0,0,0,0.72),transparent_55%)]"
+          style={{ opacity: deepSkyScrimOpacity }}
         />
 
         <div className="pointer-events-none relative z-10 mx-auto flex h-full max-w-7xl flex-col justify-between px-4 pt-20 pb-6 sm:px-8 sm:pt-24 sm:pb-8">
@@ -222,7 +254,7 @@ export function ObservatoryHero() {
               style={{ opacity: scrollCopyOpacity }}
               className={`flex max-w-md flex-col items-start text-left transition-opacity duration-200 ${
                 isDeepSky
-                  ? "mt-auto mb-4 md:mb-[7dvh] md:max-w-[38vw] max-[23rem]:[&_p]:text-xs max-[23rem]:[&_p]:tracking-normal"
+                  ? "mt-auto mb-4 md:mb-[7dvh] md:ml-auto md:max-w-[38vw] md:items-end md:text-right max-[23rem]:[&_p]:text-xs max-[23rem]:[&_p]:tracking-normal"
                   : "mt-24 mb-auto sm:mt-20 md:my-auto md:pt-14"
               }`}
             >
@@ -231,7 +263,7 @@ export function ObservatoryHero() {
                 initial={reducedMotion ? false : { opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={transition}
-                className="flex flex-col items-start"
+                className={`flex flex-col items-start ${isDeepSky ? "md:items-end" : ""}`}
               >
                 <h1
                   ref={headingRef}
@@ -249,7 +281,11 @@ export function ObservatoryHero() {
                 </p>
               </motion.div>
 
-              <div className="pointer-events-auto mt-5 flex flex-wrap items-center gap-3">
+              <div
+                className={`pointer-events-auto mt-5 flex flex-wrap items-center gap-3 ${
+                  isDeepSky ? "md:justify-end" : ""
+                }`}
+              >
                 <button
                   type="button"
                   disabled={isTraveling}
@@ -325,7 +361,17 @@ export function ObservatoryHero() {
               aria-label="Atribución de modelos 3D"
               className="border-border/80 bg-background/90 text-secondary-foreground pointer-events-auto absolute right-4 bottom-20 z-30 w-80 max-w-[calc(100vw-2rem)] rounded-xl border p-4 text-xs shadow-lg backdrop-blur-xl sm:right-8 sm:bottom-24"
             >
-              <p className="text-foreground font-medium">Modelos 3D bajo licencia CC-BY-4.0</p>
+              <p className="text-foreground font-medium">
+                Modelos 3D bajo licencia{" "}
+                <a
+                  href="https://creativecommons.org/licenses/by/4.0/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-primary underline-offset-4 hover:underline"
+                >
+                  CC-BY-4.0
+                </a>
+              </p>
               <ul className="text-muted-foreground mt-2.5 space-y-1.5">
                 <li>
                   Tierra y Luna (versión optimizada):{" "}
@@ -351,7 +397,7 @@ export function ObservatoryHero() {
                   </a>
                 </li>
                 <li>
-                  Saturno:{" "}
+                  Saturno con texturas adaptadas de{" "}
                   <a
                     href="https://sketchfab.com/3d-models/saturn-c09a1970148c43ad99db134a9d6d00b5"
                     target="_blank"
