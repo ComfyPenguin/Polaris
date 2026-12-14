@@ -166,7 +166,7 @@ export function createSaturnEntry(maps: SaturnMaps, quality: SceneQuality, aniso
   const ice = createRingIce(mobile ? 56_000 : 72_000);
   const spinTarget = new THREE.Group();
   spinTarget.add(globe, rings, ice);
-  polishLoadedModel(spinTarget, "planetaria", null, anisotropy);
+  polishLoadedModel(spinTarget, "planetaria", anisotropy);
   // Combine the original two translucent sheets in one draw. Premultiply in
   // linear space before the direct render path applies the display transform.
   const lightRings = rings.material.onBeforeCompile;

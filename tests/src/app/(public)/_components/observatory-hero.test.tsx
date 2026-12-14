@@ -5,6 +5,7 @@ import { LiveAnnouncerProvider } from "@/components/a11y/live-announcer";
 
 const mockUseReducedMotion = vi.fn(() => false);
 const mockSearchParams = vi.fn(() => new URLSearchParams());
+let reportEarthReady: (ready: boolean) => void;
 let reportSaturnReady: (ready: boolean) => void;
 
 vi.mock("next/navigation", () => ({
@@ -25,8 +26,10 @@ vi.mock("@/components/observatory/starfield-canvas", () => ({
     paused: boolean;
     reducedMotion: boolean;
     onSceneClick?: () => void;
+    onEarthReadyChange: (ready: boolean) => void;
     onSaturnReadyChange: (ready: boolean) => void;
   }) => {
+    reportEarthReady = props.onEarthReadyChange;
     reportSaturnReady = props.onSaturnReadyChange;
     return (
       <div
@@ -87,6 +90,8 @@ describe("ObservatoryHero", () => {
   it("renders Galaxy as a gently twinkling backdrop without flight or pointer effects", async () => {
     renderHero();
     const galaxy = await screen.findByTestId("mock-galaxy");
+    await screen.findByTestId("mock-starfield-canvas");
+    act(() => reportEarthReady(true));
     expect(galaxy).toHaveAttribute("data-hue", "190");
     expect(galaxy).toHaveAttribute("data-density", "1.15");
     expect(galaxy).toHaveAttribute("data-flight", "0");
@@ -100,12 +105,36 @@ describe("ObservatoryHero", () => {
   it("passes the pause setting to the observatory scene", async () => {
     renderHero();
     const canvas = await screen.findByTestId("mock-starfield-canvas");
+    act(() => reportEarthReady(true));
     expect(canvas).toHaveAttribute("data-paused", "false");
 
     fireEvent.click(screen.getByRole("button", { name: "Pausar escena" }));
     expect(canvas).toHaveAttribute("data-paused", "true");
     fireEvent.click(screen.getByRole("button", { name: "Reanudar escena" }));
     expect(canvas).toHaveAttribute("data-paused", "false");
+  });
+
+  it("shows the Earth preview with high priority until WebGL draws and restores it on context loss", async () => {
+    renderHero();
+    const preview = screen.getByRole("img", { name: /Tierra/ });
+    expect(preview).toBeVisible();
+    expect(preview).toHaveAttribute("fetchpriority", "high");
+    expect(preview).toHaveAttribute("src", "/earth.webp");
+
+    const galaxy = await screen.findByTestId("mock-galaxy");
+    const canvas = await screen.findByTestId("mock-starfield-canvas");
+    expect(canvas).toHaveAttribute("data-paused", "true");
+    expect(galaxy).toHaveAttribute("data-frozen", "true");
+
+    act(() => reportEarthReady(true));
+    expect(screen.queryByRole("img", { name: /Tierra/ })).toBeNull();
+    expect(canvas).toHaveAttribute("data-paused", "false");
+    expect(galaxy).toHaveAttribute("data-frozen", "false");
+
+    act(() => reportEarthReady(false));
+    expect(screen.getByRole("img", { name: /Tierra/ })).toBeVisible();
+    expect(canvas).toHaveAttribute("data-paused", "true");
+    expect(galaxy).toHaveAttribute("data-frozen", "true");
   });
 
   it("requests a paused scene when reduced motion is enabled", async () => {

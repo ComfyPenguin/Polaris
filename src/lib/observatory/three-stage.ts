@@ -1,11 +1,5 @@
 import * as THREE from "three";
-import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import {
-  type OrbitalCameraState,
-  type WebglSceneKind,
-  computeNormalizedModelScale,
-} from "@/lib/observatory/webgl-scenes";
+import { type WebglSceneKind } from "@/lib/observatory/webgl-scenes";
 
 export const SUN_POSITION = new THREE.Vector3(22, 9, 10);
 export const SUN_DIRECTION = SUN_POSITION.clone().normalize();
@@ -14,17 +8,13 @@ export const OBSERVATORY_ENV_INTENSITY = 0.14;
 export const TARGET_RADII: Record<WebglSceneKind, number> = {
   earth: 3.2,
   planetaria: 4.55,
-  galaxias: 6.0,
   "black-hole": 4.65,
-  nebulosas: 4.8,
-  cumulos: 4.8,
 };
 
 export interface ObservatoryLights {
   readonly keyLight: THREE.DirectionalLight;
   readonly hemiLight: THREE.HemisphereLight;
   readonly rimLight: THREE.DirectionalLight;
-  readonly bhCoreLight: THREE.PointLight;
 }
 
 export interface LoadedSceneEntry {
@@ -43,59 +33,6 @@ export interface ModelGeometryStats {
   readonly triangles: number;
   readonly instances: number;
   readonly meshCount: number;
-}
-
-const EARTH_ATMOS_VERTEX_SHADER = `
-  varying vec3 vWorldNormal;
-  varying vec3 vViewDir;
-
-  void main() {
-    vec4 worldPos = modelMatrix * vec4(position, 1.0);
-    vWorldNormal = normalize(mat3(modelMatrix) * normal);
-    vViewDir = normalize(cameraPosition - worldPos.xyz);
-    gl_Position = projectionMatrix * viewMatrix * worldPos;
-  }
-`;
-
-const EARTH_ATMOS_FRAGMENT_SHADER = `
-  uniform vec3 uSunDir;
-  uniform float uOpacity;
-
-  varying vec3 vWorldNormal;
-  varying vec3 vViewDir;
-
-  void main() {
-    float ndotv = clamp(dot(normalize(vWorldNormal), normalize(vViewDir)), 0.0, 1.0);
-    float rim = pow(1.0 - ndotv, 2.85);
-    float sunSide = smoothstep(-0.25, 0.55, dot(normalize(vWorldNormal), normalize(uSunDir)));
-    vec3 col = mix(vec3(0.16, 0.45, 0.95), vec3(0.45, 0.80, 1.0), sunSide);
-    float alpha = rim * (0.08 + 0.92 * sunSide) * 0.92 * uOpacity;
-    gl_FragColor = vec4(col, alpha);
-  }
-`;
-
-/**
- * Generates a crisp radial sprite texture for background starfields and point-cloud galaxies.
- */
-export function createStarSpriteTexture(): THREE.CanvasTexture | null {
-  if (typeof document === "undefined") return null;
-  const texCanvas = document.createElement("canvas");
-  texCanvas.width = 64;
-  texCanvas.height = 64;
-  const ctx = texCanvas.getContext("2d");
-  if (!ctx) return null;
-
-  const grad = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
-  grad.addColorStop(0, "rgba(255, 255, 255, 1)");
-  grad.addColorStop(0.18, "rgba(255, 255, 255, 0.58)");
-  grad.addColorStop(0.5, "rgba(255, 255, 255, 0.1)");
-  grad.addColorStop(1, "rgba(255, 255, 255, 0)");
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 64, 64);
-
-  const texture = new THREE.CanvasTexture(texCanvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  return texture;
 }
 
 /** Draws the distant solar disc and realistic optical lens glare at a fixed apparent angular size. */
@@ -388,10 +325,7 @@ export function createObservatoryLights(scene: THREE.Scene): ObservatoryLights {
   rimLight.position.set(-16, -4, -12);
   scene.add(rimLight);
 
-  const bhCoreLight = new THREE.PointLight(0xffd9a0, 0, 0, 0);
-  scene.add(bhCoreLight);
-
-  return { keyLight, hemiLight, rimLight, bhCoreLight };
+  return { keyLight, hemiLight, rimLight };
 }
 
 /** Keeps the sunlit crescent exposed while letting Saturn's night side fall into shadow. */
@@ -526,97 +460,6 @@ export function applyEarthNightTerminatorShader(
 }
 
 /**
- * Tunes Saturn's instanced ring boulders (`saturn2_A`) as sunlit crystalline ice fragments
- * with shadow-masked backlit translucency and view-dependent specular glints.
- */
-function applySaturnRingRockGlintShader(mat: THREE.MeshStandardMaterial): void {
-  mat.side = THREE.FrontSide;
-  mat.roughness = 0.3;
-  mat.metalness = 0.06;
-  mat.customProgramCacheKey = () => "polaris-saturn-ring-rocks-glint-v1";
-  mat.onBeforeCompile = (shader) => {
-    shader.vertexShader = shader.vertexShader
-      .replace(
-        "#include <common>",
-        `#include <common>
-        varying vec3 vPolarisRockFacetView;
-        varying vec2 vPolarisRockSeed;
-        vec3 polarisRockHash3(vec3 p) {
-          vec3 q = fract(p * vec3(0.01031, 0.01030, 0.00973));
-          q += dot(q, q.yxz + 33.33);
-          return fract((q.xxy + q.yxx) * q.zyx);
-        }`,
-      )
-      .replace(
-        "#include <beginnormal_vertex>",
-        `#include <beginnormal_vertex>
-        #ifdef USE_INSTANCING
-          vec3 polarisRockAnchor = instanceMatrix[3].xyz;
-        #else
-          vec3 polarisRockAnchor = position;
-        #endif
-        vec3 polarisRockHash = polarisRockHash3(polarisRockAnchor);
-        float polarisFacetPhi = polarisRockHash.x * 6.2831853;
-        float polarisFacetZ = polarisRockHash.y * 2.0 - 1.0;
-        float polarisFacetR = sqrt(max(1.0 - polarisFacetZ * polarisFacetZ, 0.0));
-        vec3 polarisLocalFacet = vec3(
-          polarisFacetR * cos(polarisFacetPhi),
-          polarisFacetR * sin(polarisFacetPhi),
-          polarisFacetZ
-        );
-        vPolarisRockFacetView = normalize(normalMatrix * polarisLocalFacet);
-        vPolarisRockSeed = vec2(
-          polarisRockHash.z,
-          fract(polarisRockHash.x * 17.31 + polarisRockHash.y * 31.17)
-        );`,
-      );
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        "#include <common>",
-        `#include <common>
-        varying vec3 vPolarisRockFacetView;
-        varying vec2 vPolarisRockSeed;`,
-      )
-      .replace(
-        "#include <shadowmap_pars_fragment>",
-        "#include <shadowmap_pars_fragment>\n#include <shadowmask_pars_fragment>",
-      )
-      .replace(
-        "#include <lights_fragment_begin>",
-        `#include <lights_fragment_begin>
-        #if NUM_DIR_LIGHTS > 0
-          // The solar light casts shadows and is first in the directional light array.
-          DirectionalLight polarisRockSun = directionalLights[0];
-          vec3 polarisRockSunLight = polarisRockSun.color * getShadowMask();
-          float polarisRockWrap = clamp((dot(geometryNormal, polarisRockSun.direction) + 0.65) / 1.65, 0.0, 1.0);
-          float polarisRockRim = pow(1.0 - clamp(dot(geometryNormal, geometryViewDir), 0.0, 1.0), 2.1);
-          float polarisRockForward = 0.30 + 0.70 * pow(max(-dot(geometryViewDir, polarisRockSun.direction), 0.0), 1.5);
-          vec3 polarisIceAlbedo = mix(diffuseColor.rgb, vec3(0.96, 0.91, 0.80), 0.18);
-          reflectedLight.directDiffuse += polarisIceAlbedo * polarisRockSunLight * (
-            0.10 * polarisRockWrap + 0.16 * polarisRockRim * polarisRockForward
-          );
-
-          vec3 polarisRockHalfRaw = polarisRockSun.direction + geometryViewDir;
-          float polarisRockHalfLen = length(polarisRockHalfRaw);
-          vec3 polarisRockHalfDir = polarisRockHalfLen > 0.001
-            ? polarisRockHalfRaw / polarisRockHalfLen
-            : geometryNormal;
-          float polarisRockSurfaceSpec = pow(max(dot(geometryNormal, polarisRockHalfDir), 0.0), 36.0);
-          float polarisFacetAlign = abs(dot(normalize(vPolarisRockFacetView), polarisRockHalfDir));
-          float polarisRockMagnitude = vPolarisRockSeed.x * vPolarisRockSeed.x;
-          float polarisRockShimmer = pow(polarisFacetAlign, 32.0) * (0.16 + 0.26 * vPolarisRockSeed.x);
-          float polarisRockSparkle = pow(polarisFacetAlign, 140.0) * (2.0 + 4.4 * polarisRockMagnitude);
-          vec3 polarisRockGlintTint = mix(vec3(1.0, 0.95, 0.84), vec3(0.90, 0.96, 1.0), vPolarisRockSeed.y);
-          reflectedLight.directSpecular += polarisRockGlintTint * polarisRockSunLight * (
-            0.32 * polarisRockSurfaceSpec + polarisRockShimmer + polarisRockSparkle
-          );
-        #endif`,
-      );
-  };
-  mat.needsUpdate = true;
-}
-
-/**
  * Updates `uSunDir` uniforms across a model tree so terminator lighting and atmosphere stay in sync.
  */
 export function updateModelSunDirection(root: THREE.Object3D, sunDir: THREE.Vector3): void {
@@ -641,39 +484,11 @@ export function updateModelSunDirection(root: THREE.Object3D, sunDir: THREE.Vect
 }
 
 /**
- * Creates a GLTFLoader with Meshopt geometry decoding for the observatory models.
- */
-export function createObservatoryGltfLoader(): GLTFLoader {
-  const loader = new GLTFLoader();
-  loader.setMeshoptDecoder(MeshoptDecoder);
-  return loader;
-}
-
-function createEarthAtmosphereMaterial(): THREE.ShaderMaterial {
-  const mat = new THREE.ShaderMaterial({
-    vertexShader: EARTH_ATMOS_VERTEX_SHADER,
-    fragmentShader: EARTH_ATMOS_FRAGMENT_SHADER,
-    uniforms: {
-      uSunDir: { value: SUN_DIRECTION.clone() },
-      uOpacity: { value: 1 },
-    },
-    transparent: true,
-    depthWrite: false,
-    side: THREE.FrontSide,
-    blending: THREE.AdditiveBlending,
-  });
-  mat.userData.baseOpacity = 1;
-  mat.userData.baseTransparent = true;
-  return mat;
-}
-
-/**
- * Applies shared texture anisotropy, shadows, and optional Polaris shader/material overrides.
+ * Applies shared texture anisotropy, shadows, and Polaris procedural shader/material overrides.
  */
 export function polishLoadedModel(
   rawRoot: THREE.Object3D,
   kind: WebglSceneKind,
-  starTexture: THREE.Texture | null,
   anisotropy: number,
 ): void {
   const configureTextureSampling = (tex: THREE.Texture | null | undefined) => {
@@ -695,36 +510,14 @@ export function polishLoadedModel(
       if (kind === "earth") {
         if (mat.name === "Planet") {
           applyEarthNightTerminatorShader(mat, SUN_DIRECTION);
-        } else if (mat.name === "phong1") {
-          mat.side = THREE.FrontSide;
-          mat.metalness = 0.08;
-          mat.roughness = 0.58;
-          mat.emissiveIntensity = 1.0;
-          applyEarthNightTerminatorShader(mat, SUN_DIRECTION);
-        } else if (mat.name === "lambert6") {
-          mat.side = THREE.FrontSide;
-          mat.transparent = true;
-          mat.depthWrite = false;
-          mat.metalness = 0;
-          mat.roughness = 0.9;
-          mat.opacity = 0.95;
-          if (mat.userData.alphaFromLuminance === true && mat.map && !mat.alphaMap) {
-            const alphaTex = mat.map.clone();
-            alphaTex.colorSpace = THREE.NoColorSpace;
-            alphaTex.anisotropy = anisotropy;
-            alphaTex.needsUpdate = true;
-            mat.alphaMap = alphaTex;
-            mat.needsUpdate = true;
-          }
         }
       } else if (kind === "planetaria") {
-        const isMoon = mat.name === "Mimas" || mat.name === "Enceladus";
-        if (mat.name === "saturn1_A" || isMoon) {
+        if (mat.name === "saturn1_A") {
           mat.side = THREE.FrontSide;
           // Use the surface texture for a faint reflected-light fill.
           mat.emissiveMap = mat.map;
           mat.emissive.copy(mat.color);
-          mat.emissiveIntensity = isMoon ? 0.085 : 0.065;
+          mat.emissiveIntensity = 0.065;
         } else if (mat.name === "saturn2_B") {
           mat.side = THREE.DoubleSide;
           mat.transparent = true;
@@ -750,71 +543,6 @@ export function polishLoadedModel(
                  #endif`,
               );
           };
-        } else if (mat.name === "saturn2_A") {
-          applySaturnRingRockGlintShader(mat);
-        }
-      } else if (kind === "black-hole") {
-        if (mat.name === "ring") {
-          mat.side = THREE.DoubleSide;
-          mat.transparent = true;
-          mat.depthWrite = false;
-          if (mat.map) {
-            mat.bumpMap = mat.map;
-            mat.bumpScale = 0.06;
-          }
-          if (!mat.roughnessMap) {
-            mat.metalness = 0;
-            mat.roughness = 0.72;
-            mat.color.setRGB(0.76, 0.58, 0.34);
-          }
-        } else if (mat.name === "ring2") {
-          mat.side = THREE.FrontSide;
-          mat.transparent = true;
-          mat.depthWrite = false;
-          if (mat.map) {
-            mat.bumpMap =
-              mat instanceof THREE.MeshPhysicalMaterial && mat.specularColorMap
-                ? mat.specularColorMap
-                : mat.map;
-            mat.bumpScale = 0.08;
-          } else {
-            mat.opacity = 0.28;
-            mat.metalness = 0.05;
-            mat.roughness = 0.74;
-            mat.color.setRGB(0.62, 0.44, 0.22);
-          }
-        } else if (mat.name === "black_hole_blackoutside") {
-          // The outer lensing shells are modeled with inward-facing winding so FrontSide
-          // culls the front lid and leaves the concave gravitational lensing arch visible.
-          mat.side = THREE.FrontSide;
-          mat.metalness = 0;
-          if (!mat.roughnessMap) {
-            mat.roughness = 0.85;
-          }
-        } else if (mat.name === "black_hole_center") {
-          mat.side = THREE.FrontSide;
-          mat.color.setRGB(0, 0, 0);
-          mat.roughness = 1.0;
-          mat.metalness = 1;
-          mat.envMapIntensity = 0;
-          mat.transparent = false;
-          mat.opacity = 1;
-          mat.depthWrite = true;
-        } else if (mat.name === "black_hole_light1") {
-          mat.side = THREE.FrontSide;
-          mat.color.setRGB(1.0, 0.92, 0.78);
-          mat.emissive.setRGB(1.0, 0.86, 0.62);
-          mat.emissiveIntensity = 1.85;
-        } else if (mat.name === "black_hole_light2") {
-          mat.side = THREE.FrontSide;
-          mat.color.setRGB(0.92, 0.72, 0.46);
-          mat.emissive.setRGB(1.0, 0.76, 0.44);
-          mat.emissiveIntensity = 1.15;
-        } else if (mat.name === "black_hole_light3") {
-          mat.side = THREE.FrontSide;
-          mat.color.setRGB(0.95, 0.56, 0.18);
-          mat.emissive.setRGB(0.95, 0.48, 0.12);
-          mat.emissiveIntensity = 0.55;
         }
       }
     }
@@ -824,84 +552,15 @@ export function polishLoadedModel(
   };
 
   rawRoot.traverse((child) => {
-    if (kind === "galaxias" && child instanceof THREE.Points) {
-      const oldMaterial = child.material;
-      const hasVertexColors = Boolean(child.geometry.getAttribute("color"));
-      const pointsMaterial = new THREE.PointsMaterial({
-        size: 0.075,
-        map: starTexture ?? undefined,
-        vertexColors: hasVertexColors,
-        transparent: true,
-        opacity: 0.85,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        sizeAttenuation: true,
-      });
-      if (!Array.isArray(oldMaterial)) {
-        oldMaterial.dispose();
-      }
-      child.material = pointsMaterial;
-      pointsMaterial.userData.baseOpacity = 0.85;
-      pointsMaterial.userData.baseTransparent = true;
-      return;
-    }
-
-    if (child instanceof THREE.InstancedMesh) {
-      child.frustumCulled = false;
-      child.receiveShadow = true;
-      child.castShadow = false;
-      if (!Array.isArray(child.material) && child.material instanceof THREE.MeshStandardMaterial) {
-        child.material.vertexColors = false;
-      }
-      if (kind === "planetaria" || kind === "black-hole") {
-        child.renderOrder = 2;
-      }
-    } else if (child instanceof THREE.Mesh) {
+    if (child instanceof THREE.Mesh) {
       const singleMat: THREE.Material | null = !Array.isArray(child.material)
         ? child.material
         : null;
-      if (kind === "earth" && singleMat?.name === "lambert7") {
-        disposeMaterialResources(singleMat);
-        child.material = createEarthAtmosphereMaterial();
-        child.renderOrder = 3;
-        return;
-      }
-
-      if (kind === "earth") {
-        // Sketchfab's additive cloud and atmosphere modes are not encoded in glTF.
-        if (
-          singleMat &&
-          ["Planet.001", "Atmosphere_Inner_Glow.007", "Atmosphere.002"].includes(singleMat.name)
-        ) {
-          singleMat.blending = THREE.AdditiveBlending;
-          singleMat.transparent = true;
-          singleMat.depthWrite = false;
-          if (singleMat.name === "Planet.001") {
-            child.renderOrder = 2;
-          } else if (singleMat.name === "Atmosphere_Inner_Glow.007") {
-            child.renderOrder = 3;
-          } else {
-            child.renderOrder = 4;
-            // Fade the outer shell to space at grazing angles, including during scene fades.
-            singleMat.onBeforeCompile = (shader) => {
-              shader.fragmentShader = shader.fragmentShader.replace(
-                "#include <opaque_fragment>",
-                `float viewCosine = abs(dot(normal, normalize(vViewPosition)));
-                 diffuseColor.a *= smoothstep(0.0, 0.28, viewCosine);
-                 #include <opaque_fragment>`,
-              );
-            };
-            singleMat.alphaTest = 0;
-            singleMat.opacity = 0.715;
-          }
-        } else if (singleMat?.name === "phong1") {
-          child.castShadow = true;
-          child.receiveShadow = true;
-          child.renderOrder = 1;
-        } else if (singleMat?.name === "lambert6") {
-          child.receiveShadow = true;
-          child.renderOrder = 2;
-        }
+      if (kind === "earth" && singleMat?.name === "Planet.001") {
+        singleMat.blending = THREE.AdditiveBlending;
+        singleMat.transparent = true;
+        singleMat.depthWrite = false;
+        child.renderOrder = 2;
       } else if (kind === "planetaria") {
         if (singleMat?.name === "saturn1_A") {
           child.castShadow = true;
@@ -910,25 +569,6 @@ export function polishLoadedModel(
         } else if (singleMat?.name === "saturn2_B") {
           child.castShadow = false;
           child.receiveShadow = true;
-          child.renderOrder = 2;
-        } else if (singleMat?.name === "saturn2_A") {
-          child.castShadow = false;
-          child.receiveShadow = true;
-          child.renderOrder = 2;
-        } else if (singleMat?.name === "Mimas" || singleMat?.name === "Enceladus") {
-          child.castShadow = true;
-          child.receiveShadow = true;
-        }
-      } else if (kind === "black-hole") {
-        if (
-          singleMat?.name === "black_hole_distortion" ||
-          singleMat?.name === "Planet" ||
-          child.name === "Planet_Planet_0"
-        ) {
-          child.visible = false;
-        } else if (singleMat?.name === "black_hole_center") {
-          child.renderOrder = 1;
-        } else if (singleMat?.name === "ring" || singleMat?.name === "ring2") {
           child.renderOrder = 2;
         }
       }
@@ -944,113 +584,6 @@ export function polishLoadedModel(
       applyMaterialTuning(material);
     }
   });
-}
-
-export function applyBodyDragRotation(
-  body: "earth" | "planetaria" | "black-hole",
-  orientation: THREE.Quaternion,
-  yaw: THREE.Quaternion,
-  pitch: THREE.Quaternion,
-): void {
-  if (body === "earth" || body === "planetaria" || body === "black-hole") {
-    // Local yaw preserves the tilted polar/natural axis used by the ambient spin.
-    orientation.multiply(yaw).normalize();
-    return;
-  }
-  orientation.premultiply(yaw).premultiply(pitch).normalize();
-}
-
-function findObjectByNames(
-  root: THREE.Object3D,
-  names: readonly string[],
-): THREE.Object3D | undefined {
-  for (const name of names) {
-    const hit = root.getObjectByName(name);
-    if (hit) return hit;
-  }
-  return undefined;
-}
-
-/**
- * Centers and scales a loaded GLTF scene uniformly into Polaris's canonical observatory units,
- * keeping `spinTarget` centered directly on the physical celestial body core.
- */
-export function buildNormalizedModelGroup(
-  rawRoot: THREE.Object3D,
-  kind: WebglSceneKind,
-  starTexture: THREE.Texture | null,
-  anisotropy: number,
-): LoadedSceneEntry {
-  polishLoadedModel(rawRoot, kind, starTexture, anisotropy);
-
-  rawRoot.updateMatrixWorld(true);
-  let scaleAnchor: THREE.Object3D = rawRoot;
-  let pivotAnchor: THREE.Object3D = rawRoot;
-
-  let ringPlane: THREE.Object3D | undefined;
-
-  if (kind === "earth") {
-    scaleAnchor = rawRoot.getObjectByName("EarthSurface") ?? rawRoot;
-    pivotAnchor = scaleAnchor;
-  } else if (kind === "planetaria") {
-    ringPlane = findObjectByNames(rawRoot, ["Saturn2_B_saturn2_B_0", "Saturn2_B"]);
-    scaleAnchor = ringPlane ?? rawRoot.getObjectByName("Saturn1_A") ?? rawRoot;
-    pivotAnchor = findObjectByNames(rawRoot, ["Saturn1_A", "0"]) ?? scaleAnchor;
-  } else if (kind === "black-hole") {
-    ringPlane = findObjectByNames(rawRoot, [
-      "black_hole_ring_ring_0",
-      "black hole_ring_ring_0",
-      "black_hole_ring",
-      "black hole_ring",
-    ]);
-    scaleAnchor = ringPlane ?? rawRoot;
-    pivotAnchor =
-      findObjectByNames(rawRoot, [
-        "black_hole_black_hole_center_0",
-        "black hole_black hole center_0",
-        "black_hole_center_0",
-        "black hole_center_0",
-      ]) ?? scaleAnchor;
-  }
-
-  const sizeBox = new THREE.Box3().setFromObject(scaleAnchor);
-  const size = sizeBox.getSize(new THREE.Vector3());
-  const maxExtent = Math.max(size.x, size.y, size.z);
-  const scale = computeNormalizedModelScale(maxExtent, TARGET_RADII[kind] ?? 4.8);
-
-  const pivotBox = new THREE.Box3().setFromObject(pivotAnchor);
-  const center = pivotBox.getCenter(new THREE.Vector3());
-
-  rawRoot.position.sub(center);
-
-  const scaledHolder = new THREE.Group();
-  scaledHolder.add(rawRoot);
-  scaledHolder.scale.setScalar(scale);
-  if (ringPlane) {
-    // The exported ring is in its local XY plane. Align its normal with the spin axis.
-    const ringRotation = ringPlane.getWorldQuaternion(new THREE.Quaternion());
-    const ringNormal = new THREE.Vector3(0, 0, 1).applyQuaternion(ringRotation).normalize();
-    scaledHolder.quaternion.setFromUnitVectors(ringNormal, new THREE.Vector3(0, 1, 0));
-  }
-
-  const spinTarget = new THREE.Group();
-  spinTarget.add(scaledHolder);
-
-  const pivot = new THREE.Group();
-  pivot.add(spinTarget);
-  pivot.visible = false;
-
-  const clouds = kind === "earth" ? rawRoot.getObjectByName("cloud_7") : undefined;
-  return {
-    pivot,
-    spinTarget,
-    // The shell inherits the globe's spin. Add local drift around its own polar axis.
-    advanceCloudRotation: clouds
-      ? (elapsedSeconds) => {
-          clouds.rotateY(0.03 * elapsedSeconds);
-        }
-      : undefined,
-  };
 }
 
 /**
@@ -1160,20 +693,4 @@ export function disposeObjectTree(root: THREE.Object3D): void {
       disposeMaterialResources(material);
     }
   });
-}
-
-/**
- * Places a PerspectiveCamera on the specified orbital coordinates around `(0, panY, 0)`.
- */
-export function positionOrbitalCamera(
-  camera: THREE.PerspectiveCamera,
-  pose: OrbitalCameraState,
-): void {
-  const cosPitch = Math.cos(pose.pitch);
-  camera.position.set(
-    pose.dist * cosPitch * Math.sin(pose.yaw),
-    pose.panY + pose.dist * Math.sin(pose.pitch),
-    pose.dist * cosPitch * Math.cos(pose.yaw),
-  );
-  camera.lookAt(0, pose.panY, 0);
 }

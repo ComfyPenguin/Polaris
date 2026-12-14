@@ -2,7 +2,7 @@ export type CelestialCategoryId = "planetaria" | "cielo-profundo";
 
 export interface ObservatoryCategory {
   readonly id: CelestialCategoryId;
-  readonly scene: "planetaria" | "black-hole" | "galaxias";
+  readonly scene: "planetaria" | "black-hole";
   readonly title: string;
   readonly subtitle: string;
   readonly description: string;

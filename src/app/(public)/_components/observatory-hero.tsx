@@ -47,6 +47,7 @@ export function ObservatoryHero() {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const focusOnArrival = useRef(false);
   const [blackHoleRequested, setBlackHoleRequested] = useState(false);
+  const [earthReady, setEarthReady] = useState(false);
   const [saturnReady, setSaturnReady] = useState(false);
   const [pauseOverride, setPauseOverride] = useState<boolean | null>(null);
   const [exploreNoticeCategoryId, setExploreNoticeCategoryId] =
@@ -59,7 +60,9 @@ export function ObservatoryHero() {
   const isDeepSky = scrollProgress >= 0.5;
   const current = isDeepSky ? OBSERVATORY_CATEGORIES[1]! : OBSERVATORY_CATEGORIES[0]!;
   const effectivePaused = pauseOverride ?? reducedMotion;
+  const showEarthPoster = isIntroActive && !earthReady;
   const showSaturnPoster = !isIntroActive && !isDeepSky && !saturnReady;
+  const showPoster = showEarthPoster || showSaturnPoster;
 
   useEffect(() => {
     const from = progressRef.current;
@@ -168,7 +171,7 @@ export function ObservatoryHero() {
           mouseInteraction={false}
           intro={false}
           transparent={false}
-          disableAnimation={effectivePaused || reducedMotion || showSaturnPoster}
+          disableAnimation={effectivePaused || reducedMotion || showPoster}
           dpr={1}
         />
         {/* Shared 3D WebGL stage */}
@@ -178,11 +181,27 @@ export function ObservatoryHero() {
             isIntroActive={isIntroActive}
             scrollProgress={scrollProgress}
             blackHoleRequested={blackHoleRequested}
-            paused={effectivePaused || showSaturnPoster}
+            paused={effectivePaused || showPoster}
             reducedMotion={reducedMotion}
+            onEarthReadyChange={setEarthReady}
             onSaturnReadyChange={setSaturnReady}
             onSceneClick={isIntroActive || isTraveling ? undefined : handleExploreCategory}
           />
+          {showEarthPoster && (
+            <picture className="pointer-events-none absolute inset-0 bg-black">
+              <source media="(max-aspect-ratio: 3/5)" srcSet="/earth-mobile.webp" />
+              <source media="(aspect-ratio < 1/1)" srcSet="/earth-tablet.webp" />
+              <source media="(min-aspect-ratio: 2/1)" srcSet="/earth-wide.webp" />
+              <img
+                src="/earth.webp"
+                alt="Planeta Tierra desde órbita baja con luces nocturnas y la Luna al fondo"
+                width={1440}
+                height={810}
+                fetchPriority="high"
+                className="h-full w-full object-cover object-[75%_80%] portrait:object-[78%_76%]"
+              />
+            </picture>
+          )}
           {showSaturnPoster && (
             <picture className="pointer-events-none absolute inset-0 bg-black">
               <source media="(max-aspect-ratio: 3/5)" srcSet="/saturn-mobile.webp" />

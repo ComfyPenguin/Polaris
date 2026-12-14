@@ -10,12 +10,10 @@ import {
   type LoadedSceneEntry,
   OBSERVATORY_ENV_INTENSITY,
   TARGET_RADII,
-  buildNormalizedModelGroup,
   computeEarthPostProcessMix,
   computeSaturnPostProcessMix,
   createEarthGradeShader,
   configureObservatoryRenderer,
-  createObservatoryGltfLoader,
   createObservatoryLights,
   createSaturnLightProbe,
   createSpaceEnvironmentTexture,
@@ -40,8 +38,6 @@ import {
   computeSunLightDirection,
   createSceneFrameBudget,
   getEffectiveAnisotropy,
-  getModelUrlForScene,
-  getSceneSpinDirection,
   getStagePixelRatio,
   shouldStartLoadingScene,
 } from "@/lib/observatory/webgl-scenes";
@@ -53,6 +49,7 @@ export interface StarfieldCanvasProps {
   readonly blackHoleRequested: boolean;
   readonly paused: boolean;
   readonly reducedMotion: boolean;
+  readonly onEarthReadyChange?: (ready: boolean) => void;
   readonly onSaturnReadyChange?: (ready: boolean) => void;
   readonly onSceneClick?: () => void;
   readonly className?: string;
@@ -107,20 +104,23 @@ export function StarfieldCanvas({
   blackHoleRequested,
   paused,
   reducedMotion,
+  onEarthReadyChange,
   onSaturnReadyChange,
   onSceneClick,
   className = "",
 }: StarfieldCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const onSceneClickRef = useRef(onSceneClick);
+  const onEarthReadyRef = useRef(onEarthReadyChange);
   const onSaturnReadyRef = useRef(onSaturnReadyChange);
   const [webglUnsupported, setWebglUnsupported] = useState(false);
   const [gargantuaFailed, setGargantuaFailed] = useState(false);
 
   useEffect(() => {
     onSceneClickRef.current = onSceneClick;
+    onEarthReadyRef.current = onEarthReadyChange;
     onSaturnReadyRef.current = onSaturnReadyChange;
-  }, [onSceneClick, onSaturnReadyChange]);
+  }, [onEarthReadyChange, onSaturnReadyChange, onSceneClick]);
 
   const stateRef = useRef({
     introProgress,
@@ -233,9 +233,12 @@ export function StarfieldCanvas({
     };
 
     let disposed = false;
+    let earthDrawn = false;
     let saturnDrawn = false;
     const onContextLost = () => {
+      earthDrawn = false;
       saturnDrawn = false;
+      onEarthReadyRef.current?.(false);
       onSaturnReadyRef.current?.(false);
       setWebglUnsupported(true);
     };
@@ -262,18 +265,13 @@ export function StarfieldCanvas({
           entry = createGargantuaBlackHoleEntry();
           url = "procedural://gargantua-shader";
         } else {
-          const modelUrl = getModelUrlForScene(kind);
-          if (!modelUrl) return;
-          url = modelUrl;
-          const gltf = await createObservatoryGltfLoader().loadAsync(url);
-          if (disposed) {
-            disposeObjectTree(gltf.scene);
-            return;
-          }
-          entry = buildNormalizedModelGroup(gltf.scene, kind, null, anisotropy);
+          const { loadEarthEntry } = await import("@/lib/observatory/earth");
+          if (disposed) return;
+          entry = await loadEarthEntry(quality, anisotropy);
+          url = "procedural://earth";
         }
       } catch {
-        // The hero keeps Saturn's first frame until the WebGL scene has rendered.
+        // The hero keeps the static first frame until the WebGL scene has rendered.
         if (!disposed && kind === "black-hole") setGargantuaFailed(true);
         return;
       }
@@ -433,12 +431,17 @@ export function StarfieldCanvas({
       }
 
       let scale = 1;
+      const settledEarth =
+        s.introProgress === 0 && s.scrollProgress === 0 && loadedModels.has("earth");
       const settledSaturn =
         s.introProgress === 1 && s.scrollProgress === 0 && loadedModels.has("planetaria");
       const settledDisk = s.scrollProgress === 1 && loadedModels.has("black-hole");
-      if (idle && (settledSaturn || settledDisk)) {
-        // Keep the fine bands and ice at CSS resolution even on a slow device.
-        const next = frameBudget.sample(now, settledSaturn ? Math.min(1, 1 / basePixelRatio) : 0.5);
+      if (idle && (settledEarth || settledSaturn || settledDisk)) {
+        // Keep Earth on the EffectComposer MSAA targets and preserve Saturn bands at CSS resolution.
+        const next = frameBudget.sample(
+          now,
+          settledEarth ? 1 : settledSaturn ? Math.min(1, 1 / basePixelRatio) : 0.5,
+        );
         if (next === null) {
           rafId = window.requestAnimationFrame(renderFrame);
           return;
@@ -511,10 +514,7 @@ export function StarfieldCanvas({
         if (earthEntry) {
           earthEntry.pivot.position.set(earthX, earthY, earthZ);
           earthEntry.pivot.scale.setScalar(layout.earthScale);
-          ambientSpinQuat.setFromAxisAngle(
-            axisY,
-            spinAngles.earth * getSceneSpinDirection("earth"),
-          );
+          ambientSpinQuat.setFromAxisAngle(axisY, spinAngles.earth);
           earthEntry.spinTarget.quaternion.copy(baseQuaternions.earth).multiply(ambientSpinQuat);
           setGroupOpacity(earthEntry.pivot, journey.earthAlpha);
         }
@@ -523,10 +523,7 @@ export function StarfieldCanvas({
         if (saturnEntry) {
           saturnEntry.pivot.position.set(...saturnPosition);
           saturnEntry.pivot.scale.setScalar(layout.saturnScale);
-          ambientSpinQuat.setFromAxisAngle(
-            axisY,
-            spinAngles.planetaria * getSceneSpinDirection("planetaria"),
-          );
+          ambientSpinQuat.setFromAxisAngle(axisY, spinAngles.planetaria);
           saturnEntry.spinTarget.quaternion
             .copy(baseQuaternions.planetaria)
             .multiply(ambientSpinQuat);
@@ -565,10 +562,7 @@ export function StarfieldCanvas({
         if (saturnEntry) {
           saturnEntry.pivot.position.set(...panPositions.saturnPos);
           saturnEntry.pivot.scale.setScalar(layout.saturnScale);
-          ambientSpinQuat.setFromAxisAngle(
-            axisY,
-            spinAngles.planetaria * getSceneSpinDirection("planetaria"),
-          );
+          ambientSpinQuat.setFromAxisAngle(axisY, spinAngles.planetaria);
           saturnEntry.spinTarget.quaternion
             .copy(baseQuaternions.planetaria)
             .multiply(ambientSpinQuat);
@@ -578,10 +572,7 @@ export function StarfieldCanvas({
         if (bhEntry) {
           bhEntry.pivot.position.set(...panPositions.blackHolePos);
           bhEntry.pivot.scale.setScalar(layout.blackHoleScale);
-          ambientSpinQuat.setFromAxisAngle(
-            axisY,
-            spinAngles["black-hole"] * getSceneSpinDirection("black-hole"),
-          );
+          ambientSpinQuat.setFromAxisAngle(axisY, spinAngles["black-hole"]);
           bhEntry.spinTarget.quaternion
             .copy(baseQuaternions["black-hole"])
             .multiply(ambientSpinQuat);
@@ -652,6 +643,10 @@ export function StarfieldCanvas({
         renderer.render(scene, camera);
       }
 
+      if (!earthDrawn && earthEntry?.pivot.visible && !renderer.getContext().isContextLost()) {
+        earthDrawn = true;
+        onEarthReadyRef.current?.(true);
+      }
       if (!saturnDrawn && saturnEntry?.pivot.visible && !renderer.getContext().isContextLost()) {
         saturnDrawn = true;
         onSaturnReadyRef.current?.(true);
