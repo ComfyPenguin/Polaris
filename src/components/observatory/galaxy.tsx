@@ -505,7 +505,8 @@ const Galaxy = ({
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
 
     const probe = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
-    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+    const reduceQuery = window.matchMedia?.("(prefers-reduced-motion: reduce)") ?? null;
+    let reduce = reduceQuery?.matches ?? false;
     const cache = new Map<string, RGB>();
     const parse = (value: string | undefined, fallback: RGB): RGB => {
       if (!value) return fallback;
@@ -721,6 +722,11 @@ const Galaxy = ({
     window.addEventListener("pointerdown", onPointerDown, { passive: true });
     window.addEventListener("pointerup", onPointerUp, { passive: true });
     window.addEventListener("pointercancel", onPointerUp, { passive: true });
+    const onMotionChange = (event: MediaQueryListEvent) => {
+      reduce = event.matches;
+      wake();
+    };
+    reduceQuery?.addEventListener?.("change", onMotionChange);
     document.documentElement.addEventListener("pointerleave", onPointerLeave);
     document.addEventListener("visibilitychange", onVisibility);
     resize();
@@ -752,6 +758,7 @@ const Galaxy = ({
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", onPointerUp);
+      reduceQuery?.removeEventListener?.("change", onMotionChange);
       document.documentElement.removeEventListener("pointerleave", onPointerLeave);
       document.removeEventListener("visibilitychange", onVisibility);
       programs.forEach((found) => found.program && gl.deleteProgram(found.program));

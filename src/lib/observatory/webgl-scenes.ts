@@ -39,13 +39,21 @@ export function createSceneFrameBudget() {
   let scheduled = 0;
   let started = 0;
   let count = 0;
+  let lastSample = 0;
 
   return {
     reset() {
       scale = 1;
-      scheduled = started = count = 0;
+      scheduled = started = count = lastSample = 0;
     },
     sample(now: number, minimumScale = 0.5): number | null {
+      // Ignore long pauses (such as returning from a hidden browser tab) so
+      // a single multi-second gap does not tank Saturn's dynamic render scale.
+      if (lastSample > 0 && now - lastSample > 1000) {
+        started = scheduled = now;
+        count = 0;
+      }
+      lastSample = now;
       if (!count) started = scheduled = now;
       const elapsed = now - started;
       if (count >= 24 || elapsed >= 500) {
@@ -264,9 +272,8 @@ export function computeIntroJourneyState(
   const t = clamp01(rawProgress);
 
   if (reducedMotion) {
-    const fade = smoothstep(0.15, 0.85, t);
     return {
-      earthAlpha: 1 - fade,
+      earthAlpha: 1 - smoothstep(0, 0.48, t),
       earthDist: 4.95,
       earthPanY: 0,
       earthPitch: 0,
@@ -274,7 +281,7 @@ export function computeIntroJourneyState(
       earthZOffset: 0,
       earthRevealFactor: 0,
       fovRad: STAGE_FOV_RAD,
-      saturnAlpha: fade,
+      saturnAlpha: smoothstep(0.52, 1, t),
       saturnArrival: 1,
     };
   }

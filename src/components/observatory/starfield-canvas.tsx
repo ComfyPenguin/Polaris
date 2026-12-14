@@ -20,10 +20,12 @@ import {
   createSolarDisc,
   createSolarLensFlareShader,
   disposeObjectTree,
+  getHdrRenderTargetConfig,
   setGroupOpacity,
   updateModelSunDirection,
   updateObservatorySunLight,
   updateSolarLensFlare,
+  verifyShaderProgram,
 } from "@/lib/observatory/three-stage";
 import {
   type ResponsiveStageLayout,
@@ -175,9 +177,11 @@ export function StarfieldCanvas({
     configureObservatoryRenderer(renderer);
 
     const scene = new THREE.Scene();
-    const envRenderTarget = stateRef.current.isIntroActive
-      ? createSpaceEnvironmentTexture(renderer)
-      : null;
+    const hdrConfig = getHdrRenderTargetConfig(renderer, quality === "mobile" ? 2 : 4);
+    let envRenderTarget: THREE.WebGLRenderTarget | null =
+      stateRef.current.isIntroActive && hdrConfig.supported
+        ? createSpaceEnvironmentTexture(renderer)
+        : null;
     if (envRenderTarget) scene.environment = envRenderTarget.texture;
     else scene.add(createSaturnLightProbe());
 
@@ -186,22 +190,34 @@ export function StarfieldCanvas({
     camera.lookAt(0, 0, 0);
     scene.add(camera);
 
-    const composerRenderTarget = new THREE.WebGLRenderTarget(1, 1, {
-      type: THREE.HalfFloatType,
-      samples: Math.min(renderer.capabilities.maxSamples, quality === "mobile" ? 2 : 4),
-    });
-    const composer = new EffectComposer(renderer, composerRenderTarget);
-    const renderPass = new RenderPass(scene, camera);
-    const outputPass = new OutputPass();
-    const earthShader = createEarthGradeShader();
-    const earthGradePass = new ShaderPass(new THREE.ShaderMaterial(earthShader));
-    const earthUniforms = earthShader.uniforms;
-    const solarFlare = createSolarLensFlareShader();
-    const solarFlarePass = new ShaderPass(new THREE.ShaderMaterial(solarFlare));
-    composer.addPass(renderPass);
-    composer.addPass(outputPass);
-    composer.addPass(earthGradePass);
-    composer.addPass(solarFlarePass);
+    const hdrPipeline = (() => {
+      if (!hdrConfig.supported) return null;
+      const composerRenderTarget = new THREE.WebGLRenderTarget(1, 1, {
+        type: THREE.HalfFloatType,
+        samples: hdrConfig.samples,
+      });
+      const composer = new EffectComposer(renderer, composerRenderTarget);
+      const renderPass = new RenderPass(scene, camera);
+      const outputPass = new OutputPass();
+      const earthShader = createEarthGradeShader();
+      const earthGradePass = new ShaderPass(new THREE.ShaderMaterial(earthShader));
+      const solarFlare = createSolarLensFlareShader();
+      const solarFlarePass = new ShaderPass(new THREE.ShaderMaterial(solarFlare));
+      composer.addPass(renderPass);
+      composer.addPass(outputPass);
+      composer.addPass(earthGradePass);
+      composer.addPass(solarFlarePass);
+      return {
+        composerRenderTarget,
+        composer,
+        renderPass,
+        outputPass,
+        earthGradePass,
+        earthUniforms: earthShader.uniforms,
+        solarFlare,
+        solarFlarePass,
+      };
+    })();
 
     const lights = createObservatoryLights(scene);
     const baseHemiIntensity = lights.hemiLight.intensity;
@@ -213,6 +229,9 @@ export function StarfieldCanvas({
     const loadedModels = new Map<WebglSceneKind, LoadedSceneEntry>();
     const loadedModelUrls: Partial<Record<WebglSceneKind, string>> = {};
     const requestedKinds = new Set<WebglSceneKind>();
+    const inFlightKinds = new Set<WebglSceneKind>();
+    const failedAttempts = new Map<WebglSceneKind, number>();
+    const retryTimers = new Map<WebglSceneKind, number>();
     const bodyAlphas: Record<StageBodyKind, number> = {
       earth: 0,
       planetaria: 0,
@@ -243,17 +262,30 @@ export function StarfieldCanvas({
       onSaturnReadyRef.current?.(false);
       setWebglUnsupported(true);
     };
+    const refreshEnvironment = () => {
+      if (!hdrConfig.supported || (!envRenderTarget && !stateRef.current.isIntroActive)) return;
+      envRenderTarget?.dispose();
+      envRenderTarget = createSpaceEnvironmentTexture(renderer);
+      scene.environment = envRenderTarget.texture;
+    };
     const onContextRestored = () => {
+      refreshEnvironment();
+      for (const id of retryTimers.values()) window.clearTimeout(id);
+      retryTimers.clear();
+      failedAttempts.clear();
       stateRef.current.needsRender = true;
       setWebglUnsupported(false);
+      requestModels();
     };
     canvas.addEventListener("webglcontextlost", onContextLost);
     canvas.addEventListener("webglcontextrestored", onContextRestored);
 
     const loadBody = async (kind: StageBodyKind) => {
+      inFlightKinds.add(kind);
       requestedKinds.add(kind);
       let entry: LoadedSceneEntry;
       let url: string;
+      let permanentFailure = false;
       try {
         if (kind === "planetaria") {
           const { loadSaturnEntry } = await import("@/lib/observatory/saturn");
@@ -264,6 +296,11 @@ export function StarfieldCanvas({
           const { createGargantuaBlackHoleEntry } = await import("@/lib/observatory/gargantua");
           if (disposed) return;
           entry = createGargantuaBlackHoleEntry();
+          if (!verifyShaderProgram(renderer, entry.pivot, scene, camera)) {
+            disposeObjectTree(entry.pivot);
+            permanentFailure = true;
+            throw new Error("Gargantua shader failed verification");
+          }
           url = "procedural://gargantua-shader";
         } else {
           const { loadEarthEntry } = await import("@/lib/observatory/earth");
@@ -272,14 +309,33 @@ export function StarfieldCanvas({
           url = "procedural://earth";
         }
       } catch {
+        inFlightKinds.delete(kind);
+        requestedKinds.delete(kind);
+        const attempts = permanentFailure ? 3 : (failedAttempts.get(kind) ?? 0) + 1;
+        failedAttempts.set(kind, attempts);
+        if (!disposed && attempts < 3 && !retryTimers.has(kind)) {
+          const timerId = window.setTimeout(() => {
+            retryTimers.delete(kind);
+            if (!disposed) requestModels();
+          }, 1500);
+          retryTimers.set(kind, timerId);
+        }
         // The hero keeps the static first frame until the WebGL scene has rendered.
         if (!disposed && kind === "black-hole") setGargantuaFailed(true);
         return;
       }
+      inFlightKinds.delete(kind);
       if (disposed) {
         disposeObjectTree(entry.pivot);
         return;
       }
+      failedAttempts.delete(kind);
+      const pendingTimer = retryTimers.get(kind);
+      if (pendingTimer !== undefined) {
+        window.clearTimeout(pendingTimer);
+        retryTimers.delete(kind);
+      }
+      if (kind === "black-hole") setGargantuaFailed(false);
       loadedModels.set(kind, entry);
       loadedModelUrls[kind] = url;
       scene.add(entry.pivot);
@@ -288,7 +344,10 @@ export function StarfieldCanvas({
 
     const requestModels = () => {
       for (const kind of bodies) {
-        if (!requestedKinds.has(kind) && shouldStartLoadingScene(kind, stateRef.current)) {
+        if (kind === "earth" && !hdrConfig.supported) continue;
+        if (loadedModels.has(kind) || inFlightKinds.has(kind) || retryTimers.has(kind)) continue;
+        if ((failedAttempts.get(kind) ?? 0) >= 3) continue;
+        if (shouldStartLoadingScene(kind, stateRef.current)) {
           void loadBody(kind);
         }
       }
@@ -314,9 +373,11 @@ export function StarfieldCanvas({
       );
       renderer.setPixelRatio(basePixelRatio);
       renderer.setSize(width, height, false);
-      composer.setPixelRatio(basePixelRatio);
-      composer.setSize(width, height);
-      earthUniforms.texel.value.set(1 / canvas.width, 1 / canvas.height);
+      if (hdrPipeline) {
+        hdrPipeline.composer.setPixelRatio(basePixelRatio);
+        hdrPipeline.composer.setSize(width, height);
+        hdrPipeline.earthUniforms.texel.value.set(1 / canvas.width, 1 / canvas.height);
+      }
       camera.aspect = width / Math.max(1, height);
       camera.updateProjectionMatrix();
       currentLayout = computeResponsiveStageLayout(camera.aspect);
@@ -362,24 +423,36 @@ export function StarfieldCanvas({
     let activePointerId: number | null = null;
     let startX = 0;
     let startY = 0;
+    let tapCancelled = false;
     const axisY = new THREE.Vector3(0, 1, 0);
 
     const onPointerDown = (e: PointerEvent) => {
       if (stateRef.current.isIntroActive || !hitTestVisibleBody(e.clientX, e.clientY)) {
         activePointerId = null;
+        tapCancelled = false;
         return;
       }
 
       activePointerId = e.pointerId;
       startX = e.clientX;
       startY = e.clientY;
+      tapCancelled = false;
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (activePointerId !== e.pointerId || tapCancelled) return;
+      if (Math.hypot(e.clientX - startX, e.clientY - startY) >= 6) {
+        tapCancelled = true;
+      }
     };
 
     const onPointerUp = (e: PointerEvent) => {
       if (activePointerId !== e.pointerId) return;
       const moved = Math.hypot(e.clientX - startX, e.clientY - startY);
+      const cancelledByDrag = tapCancelled;
       activePointerId = null;
-      if (moved < 6 && !stateRef.current.isIntroActive) {
+      tapCancelled = false;
+      if (!cancelledByDrag && moved < 6 && !stateRef.current.isIntroActive) {
         onSceneClickRef.current?.();
       }
     };
@@ -387,10 +460,12 @@ export function StarfieldCanvas({
     const onPointerCancel = (e: PointerEvent) => {
       if (activePointerId === e.pointerId) {
         activePointerId = null;
+        tapCancelled = false;
       }
     };
 
     canvas.addEventListener("pointerdown", onPointerDown);
+    canvas.addEventListener("pointermove", onPointerMove);
     canvas.addEventListener("pointerup", onPointerUp);
     canvas.addEventListener("pointercancel", onPointerCancel);
 
@@ -482,11 +557,9 @@ export function StarfieldCanvas({
         setCameraFovRad(journey.fovRad);
 
         const camZ = s.reducedMotion
-          ? lerpScalar(
-              layout.earthStartDist,
-              layout.saturnDist,
-              smoothstep01(0.15, 0.85, s.introProgress),
-            )
+          ? s.introProgress < 0.5
+            ? layout.earthStartDist
+            : layout.saturnDist
           : s.introProgress < 0.42
             ? lerpScalar(layout.earthStartDist, layout.earthPullDist, journey.earthRevealFactor)
             : lerpScalar(
@@ -619,34 +692,47 @@ export function StarfieldCanvas({
 
       scene.environmentIntensity = OBSERVATORY_ENV_INTENSITY * saturnMix.environmentScale;
       const earthMix = computeEarthPostProcessMix(bodyAlphas.earth);
-      earthGradePass.enabled = Boolean(earthEntry) && bodyAlphas.earth > 0.005;
       renderer.toneMappingExposure = earthMix.exposure;
-
-      solarFlarePass.enabled = updateSolarLensFlare(
-        solarFlare.uniforms,
-        sunDisc.position,
-        camera,
-        solarAppearance.ghostOpacity,
-      );
 
       // Saturn and Gargantua compute their glow locally and bypass full-screen passes.
       sunDisc.material.uniforms.uBloomStrength!.value = saturnMix.bloomStrength;
-      if (earthGradePass.enabled || solarFlarePass.enabled) {
-        if (earthGradePass.enabled && earthEntry) {
+      if (hdrPipeline) {
+        hdrPipeline.earthGradePass.enabled = Boolean(earthEntry) && bodyAlphas.earth > 0.005;
+        hdrPipeline.solarFlarePass.enabled = updateSolarLensFlare(
+          hdrPipeline.solarFlare.uniforms,
+          sunDisc.position,
+          camera,
+          solarAppearance.ghostOpacity,
+        );
+      }
+
+      if (
+        hdrPipeline &&
+        (hdrPipeline.earthGradePass.enabled || hdrPipeline.solarFlarePass.enabled)
+      ) {
+        if (hdrPipeline.earthGradePass.enabled && earthEntry) {
           const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
-          earthUniforms.earthCenter.value.copy(earthEntry.pivot.position).sub(camera.position);
-          earthUniforms.earthRadius.value = TARGET_RADII.earth * earthEntry.pivot.scale.x;
-          earthUniforms.halfFrustum.value.set(camera.aspect * tanHalfFov, tanHalfFov);
+          hdrPipeline.earthUniforms.earthCenter.value
+            .copy(earthEntry.pivot.position)
+            .sub(camera.position);
+          hdrPipeline.earthUniforms.earthRadius.value =
+            TARGET_RADII.earth * earthEntry.pivot.scale.x;
+          hdrPipeline.earthUniforms.halfFrustum.value.set(camera.aspect * tanHalfFov, tanHalfFov);
         }
-        earthUniforms.bloom.value = earthMix.bloom;
-        earthUniforms.sharpen.value = earthMix.sharpen;
-        earthUniforms.saturation.value = earthMix.saturation;
-        composer.render();
+        hdrPipeline.earthUniforms.bloom.value = earthMix.bloom;
+        hdrPipeline.earthUniforms.sharpen.value = earthMix.sharpen;
+        hdrPipeline.earthUniforms.saturation.value = earthMix.saturation;
+        hdrPipeline.composer.render();
       } else {
         renderer.render(scene, camera);
       }
 
-      if (!earthDrawn && earthEntry?.pivot.visible && !renderer.getContext().isContextLost()) {
+      if (
+        !earthDrawn &&
+        hdrConfig.supported &&
+        earthEntry?.pivot.visible &&
+        !renderer.getContext().isContextLost()
+      ) {
         earthDrawn = true;
         onEarthReadyRef.current?.(true);
       }
@@ -714,12 +800,15 @@ export function StarfieldCanvas({
 
     return () => {
       disposed = true;
+      for (const id of retryTimers.values()) window.clearTimeout(id);
+      retryTimers.clear();
       canvas.removeEventListener("webglcontextlost", onContextLost);
       canvas.removeEventListener("webglcontextrestored", onContextRestored);
       window.cancelAnimationFrame(rafId);
       observer?.disconnect();
       window.removeEventListener("resize", resize);
       canvas.removeEventListener("pointerdown", onPointerDown);
+      canvas.removeEventListener("pointermove", onPointerMove);
       canvas.removeEventListener("pointerup", onPointerUp);
       canvas.removeEventListener("pointercancel", onPointerCancel);
 
@@ -730,12 +819,14 @@ export function StarfieldCanvas({
       }
       loadedModels.clear();
       envRenderTarget?.dispose();
-      solarFlarePass.dispose();
-      earthGradePass.dispose();
-      outputPass.dispose();
-      renderPass.dispose();
-      composer.dispose();
-      composerRenderTarget.dispose();
+      if (hdrPipeline) {
+        hdrPipeline.solarFlarePass.dispose();
+        hdrPipeline.earthGradePass.dispose();
+        hdrPipeline.outputPass.dispose();
+        hdrPipeline.renderPass.dispose();
+        hdrPipeline.composer.dispose();
+        hdrPipeline.composerRenderTarget.dispose();
+      }
       renderer.dispose();
     };
   }, []);

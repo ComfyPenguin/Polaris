@@ -10,10 +10,12 @@ import {
   createSaturnLightProbe,
   createSolarDisc,
   createSolarLensFlareShader,
+  getHdrRenderTargetConfig,
   polishLoadedModel,
   updateModelSunDirection,
   updateObservatorySunLight,
   updateSolarLensFlare,
+  verifyShaderProgram,
 } from "@/lib/observatory/three-stage";
 
 function buildEarthTestRoot() {
@@ -282,5 +284,183 @@ describe("Observatory shared Three.js stage", () => {
     expect(full.bloomStrength).toBeGreaterThan(0);
     expect(mid.bloomStrength).toBeCloseTo(full.bloomStrength / 2);
     expect(full.sunIntensity).toBeLessThan(off.sunIntensity);
+  });
+});
+
+describe("HDR render-target & shader compilation verification", () => {
+  it("probes RGBA16F multisampling and float render-target extensions cleanly", () => {
+    const mockRenderer = ({
+      isWebGL2,
+      maxSamples = 8,
+      samples = new Int32Array([8, 4]),
+      extensions = [],
+    }: {
+      isWebGL2: boolean;
+      maxSamples?: number;
+      samples?: Int32Array;
+      extensions?: string[];
+    }) => {
+      const getInternalformatParameter = vi.fn(() => samples);
+      const extSet = new Set(extensions);
+      return {
+        renderer: {
+          capabilities: { isWebGL2, maxSamples },
+          extensions: { has: (name: string) => extSet.has(name) },
+          getContext: () => ({
+            RENDERBUFFER: 0x8d41,
+            RGBA16F: 0x881a,
+            SAMPLES: 0x80a9,
+            getInternalformatParameter: isWebGL2 ? getInternalformatParameter : undefined,
+          }),
+        } as unknown as THREE.WebGLRenderer,
+        getInternalformatParameter,
+      };
+    };
+
+    const fullMsaa = mockRenderer({
+      isWebGL2: true,
+      samples: new Int32Array([8, 4]),
+      extensions: ["EXT_color_buffer_float"],
+    });
+    expect(getHdrRenderTargetConfig(fullMsaa.renderer, 4)).toEqual({
+      supported: true,
+      samples: 4,
+    });
+
+    const cappedMsaa = mockRenderer({
+      isWebGL2: true,
+      maxSamples: 8,
+      samples: new Int32Array([2]),
+      extensions: ["EXT_color_buffer_half_float"],
+    });
+    expect(getHdrRenderTargetConfig(cappedMsaa.renderer, 4)).toEqual({
+      supported: true,
+      samples: 2,
+    });
+
+    const noMsaaWithExt = mockRenderer({
+      isWebGL2: true,
+      samples: new Int32Array(0),
+      extensions: ["EXT_color_buffer_half_float"],
+    });
+    expect(getHdrRenderTargetConfig(noMsaaWithExt.renderer, 4)).toEqual({
+      supported: true,
+      samples: 0,
+    });
+
+    const unsupportedWebgl2 = mockRenderer({
+      isWebGL2: true,
+      samples: new Int32Array(0),
+      extensions: [],
+    });
+    expect(getHdrRenderTargetConfig(unsupportedWebgl2.renderer, 4)).toEqual({
+      supported: false,
+      samples: 0,
+    });
+
+    const webgl1Supported = mockRenderer({
+      isWebGL2: false,
+      extensions: ["EXT_color_buffer_half_float"],
+    });
+    expect(getHdrRenderTargetConfig(webgl1Supported.renderer, 4)).toEqual({
+      supported: true,
+      samples: 0,
+    });
+    expect(webgl1Supported.getInternalformatParameter).not.toHaveBeenCalled();
+
+    const webgl1Unsupported = mockRenderer({
+      isWebGL2: false,
+      extensions: [],
+    });
+    expect(getHdrRenderTargetConfig(webgl1Unsupported.renderer, 4)).toEqual({
+      supported: false,
+      samples: 0,
+    });
+  });
+
+  it("verifies GLSL3 shader capability, compile/link status, and program diagnostics", () => {
+    const createShaderMesh = (glslVersion: THREE.GLSLVersion = THREE.GLSL3) => {
+      const material = new THREE.ShaderMaterial({
+        glslVersion,
+        vertexShader: "void main() { gl_Position = vec4(0.0); }",
+        fragmentShader: "out vec4 color; void main() { color = vec4(1.0); }",
+      });
+      return { mesh: new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material), material };
+    };
+
+    const createMockCompiler = ({
+      isWebGL2 = true,
+      linkOk = true,
+      runnable = true,
+      hasProgram = true,
+    }: {
+      isWebGL2?: boolean;
+      linkOk?: boolean;
+      runnable?: boolean;
+      hasProgram?: boolean;
+    }) => {
+      const props = new WeakMap<THREE.Material, Record<string, unknown>>();
+      const getUniforms = vi.fn();
+      return {
+        renderer: {
+          capabilities: { isWebGL2 },
+          getContext: () => ({
+            LINK_STATUS: 0x8b82,
+            getProgramParameter: (_program: WebGLProgram, pname: number) =>
+              pname === 0x8b82 ? linkOk : false,
+          }),
+          properties: {
+            get: (mat: THREE.Material) => {
+              let record = props.get(mat);
+              if (!record) {
+                record = {};
+                props.set(mat, record);
+              }
+              return record;
+            },
+          },
+          compile: (object: THREE.Object3D) => {
+            object.traverse((child) => {
+              if (!(child instanceof THREE.Mesh)) return;
+              const mat = child.material as THREE.Material;
+              const program = hasProgram
+                ? {
+                    program: {} as WebGLProgram,
+                    diagnostics: { runnable },
+                    getUniforms,
+                  }
+                : null;
+              props.set(mat, {
+                programs: new Map(program ? [["key", program]] : []),
+                currentProgram: program,
+              });
+            });
+          },
+        } as unknown as THREE.WebGLRenderer,
+        getUniforms,
+      };
+    };
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera();
+
+    const glsl3Target = createShaderMesh(THREE.GLSL3);
+    const webgl1 = createMockCompiler({ isWebGL2: false });
+    expect(verifyShaderProgram(webgl1.renderer, glsl3Target.mesh, scene, camera)).toBe(false);
+
+    const healthy = createMockCompiler({ isWebGL2: true, linkOk: true, runnable: true });
+    expect(verifyShaderProgram(healthy.renderer, glsl3Target.mesh, scene, camera)).toBe(true);
+    expect(healthy.getUniforms).toHaveBeenCalledTimes(1);
+
+    const badLink = createMockCompiler({ isWebGL2: true, linkOk: false, runnable: true });
+    expect(verifyShaderProgram(badLink.renderer, glsl3Target.mesh, scene, camera)).toBe(false);
+
+    const unrunnable = createMockCompiler({ isWebGL2: true, linkOk: true, runnable: false });
+    expect(verifyShaderProgram(unrunnable.renderer, glsl3Target.mesh, scene, camera)).toBe(false);
+
+    const missingProgram = createMockCompiler({ isWebGL2: true, hasProgram: false });
+    expect(verifyShaderProgram(missingProgram.renderer, glsl3Target.mesh, scene, camera)).toBe(
+      false,
+    );
   });
 });

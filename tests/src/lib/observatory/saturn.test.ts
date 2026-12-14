@@ -96,6 +96,11 @@ describe("Saturn in Planetario", () => {
   });
 
   it("reserves the high-resolution maps for desktop", () => {
+    const mobile = getSaturnTextureUrls("mobile");
+    const high = getSaturnTextureUrls("high");
+    expect(high.surface).not.toBe(mobile.surface);
+    expect(high.roughness).not.toBe(mobile.roughness);
+    expect(high.rings).toBe(mobile.rings);
     for (const quality of ["mobile", "high"] as const) {
       const urls = getSaturnTextureUrls(quality);
       expect(Object.keys(urls)).toEqual(["surface", "roughness", "rings"]);

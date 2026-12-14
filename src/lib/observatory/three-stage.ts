@@ -694,3 +694,152 @@ export function disposeObjectTree(root: THREE.Object3D): void {
     }
   });
 }
+
+export interface HdrRenderTargetConfig {
+  readonly supported: boolean;
+  readonly samples: number;
+}
+
+/**
+ * Probes WebGL `RGBA16F` color-buffer support and returns the highest safe multisample
+ * count (capped by `desiredSamples`) that will not produce an incomplete FBO.
+ */
+export function getHdrRenderTargetConfig(
+  renderer: THREE.WebGLRenderer,
+  desiredSamples: number,
+): HdrRenderTargetConfig {
+  const targetSamples = Math.max(0, Math.floor(desiredSamples));
+  if (renderer.capabilities.isWebGL2) {
+    const hasColorBuffer =
+      renderer.extensions.has("EXT_color_buffer_float") ||
+      renderer.extensions.has("EXT_color_buffer_half_float");
+    if (!hasColorBuffer) {
+      return { supported: false, samples: 0 };
+    }
+
+    const gl = renderer.getContext() as WebGL2RenderingContext | null;
+    let supportedSamples: number[] = [];
+    if (gl && typeof gl.getInternalformatParameter === "function") {
+      try {
+        const result = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA16F, gl.SAMPLES);
+        if (result && typeof (result as Iterable<number>)[Symbol.iterator] === "function") {
+          supportedSamples = Array.from(result as Iterable<number>);
+        }
+      } catch {
+        supportedSamples = [];
+      }
+    }
+
+    const maxAllowed = Math.min(renderer.capabilities.maxSamples, targetSamples);
+    const matchingSample = supportedSamples
+      .filter((s) => Number.isFinite(s) && s > 0 && s <= maxAllowed)
+      .reduce((best, s) => Math.max(best, s), 0);
+
+    return { supported: true, samples: matchingSample };
+  }
+
+  const hasWebgl1HalfFloat = renderer.extensions.has("EXT_color_buffer_half_float");
+  return {
+    supported: hasWebgl1HalfFloat,
+    samples: 0,
+  };
+}
+
+/**
+ * Compiles all materials in `root` up front and checks GLSL3 support, `LINK_STATUS`,
+ * and Three.js shader diagnostics so broken shaders cleanly trigger static fallbacks.
+ */
+export function verifyShaderProgram(
+  renderer: THREE.WebGLRenderer,
+  root: THREE.Object3D,
+  scene: THREE.Scene,
+  camera: THREE.Camera,
+): boolean {
+  const materials = new Set<THREE.Material>();
+  root.traverse((obj) => {
+    if (!(
+      obj instanceof THREE.Mesh ||
+      obj instanceof THREE.Points ||
+      obj instanceof THREE.Line ||
+      obj instanceof THREE.Sprite
+    )) {
+      return;
+    }
+    const mat = obj.material;
+    if (!mat) return;
+    if (Array.isArray(mat)) {
+      for (const item of mat) materials.add(item);
+    } else {
+      materials.add(mat);
+    }
+  });
+
+  if (materials.size === 0) return true;
+
+  for (const material of materials) {
+    if (
+      material instanceof THREE.ShaderMaterial &&
+      material.glslVersion === THREE.GLSL3 &&
+      !renderer.capabilities.isWebGL2
+    ) {
+      return false;
+    }
+  }
+
+  try {
+    renderer.compile(root, camera, scene);
+  } catch {
+    return false;
+  }
+
+  const gl = renderer.getContext();
+  const linkStatusEnum = gl.LINK_STATUS ?? 0x8b82;
+  const rendererProperties = (
+    renderer as unknown as {
+      properties?: { get: (mat: THREE.Material) => Record<string, unknown> };
+    }
+  ).properties;
+
+  if (!rendererProperties) return false;
+
+  for (const material of materials) {
+    const props = rendererProperties.get(material);
+    const programSet = new Set<{
+      program?: WebGLProgram;
+      diagnostics?: { runnable?: boolean };
+      getUniforms?: () => unknown;
+    }>();
+    const currentProgram = props.currentProgram as
+      | {
+          program?: WebGLProgram;
+          diagnostics?: { runnable?: boolean };
+          getUniforms?: () => unknown;
+        }
+      | undefined;
+    if (currentProgram) programSet.add(currentProgram);
+    if (props.programs instanceof Map) {
+      for (const item of props.programs.values()) {
+        if (item) programSet.add(item);
+      }
+    }
+
+    if (programSet.size === 0) return false;
+
+    for (const compiled of programSet) {
+      if (!compiled.program) return false;
+      if (
+        gl &&
+        typeof gl.getProgramParameter === "function" &&
+        gl.getProgramParameter(compiled.program, linkStatusEnum) === false
+      ) {
+        return false;
+      }
+      compiled.getUniforms?.();
+      if (compiled.diagnostics?.runnable === false) {
+        return false;
+      }
+    }
+  }
+
+  return true;
+}

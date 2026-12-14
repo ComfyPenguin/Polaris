@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { orbitalRate, createFlowField } from "@/lib/observatory/gargantua-shader";
+import { orbitalRate, createFlowField, fragment } from "@/lib/observatory/gargantua-shader";
 
 describe("Gargantua disk rotation", () => {
   it("brings a feature on the inner disk around in 10 to 13 seconds", () => {
@@ -39,5 +39,13 @@ describe("Gargantua flow field", () => {
     expect(difference(1, 1)).toBeLessThan(24);
     expect(difference(10, 1)).toBeGreaterThan(26);
     expect(difference(1, 0)).toBeGreaterThan(55);
+  });
+});
+
+describe("Gargantua fragment alpha invariant", () => {
+  it("clamps premultiplied RGB within the output alpha channel", () => {
+    expect(fragment).toContain("vec3 rgb = max(mapped + grain, 0.);");
+    expect(fragment).toContain("float alpha = max(coverage, max(rgb.r, max(rgb.g, rgb.b)));");
+    expect(fragment).toContain("color = vec4(rgb, alpha) * uOpacity;");
   });
 });

@@ -109,6 +109,11 @@ describe("Earth in the observatory", () => {
   });
 
   it("reserves high-resolution Earth maps for desktop within payload budgets", () => {
+    const mobile = getEarthTextureUrls("mobile");
+    const high = getEarthTextureUrls("high");
+    for (const key of ["surface", "roughness", "night", "clouds", "moon"] as const) {
+      expect(high[key]).not.toBe(mobile[key]);
+    }
     for (const quality of ["mobile", "high"] as const) {
       const urls = getEarthTextureUrls(quality);
       expect(Object.keys(urls)).toEqual(["surface", "roughness", "night", "clouds", "moon"]);

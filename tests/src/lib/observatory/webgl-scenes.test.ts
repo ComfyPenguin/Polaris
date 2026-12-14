@@ -31,11 +31,26 @@ describe("WebGL 3D procedural scenes", () => {
     expect(end.saturnArrival).toBe(1);
     expect(end.fovRad).toBeCloseTo(0.768, 3);
 
-    const reducedMid = computeIntroJourneyState(0.52, true);
+    const reducedStart = computeIntroJourneyState(0, true);
+    expect(reducedStart.earthAlpha).toBe(1);
+    expect(reducedStart.saturnAlpha).toBe(0);
+
+    const reducedEarthFade = computeIntroJourneyState(0.24, true);
+    expect(reducedEarthFade.earthAlpha).toBeGreaterThan(0);
+    expect(reducedEarthFade.earthAlpha).toBeLessThan(1);
+    expect(reducedEarthFade.saturnAlpha).toBe(0);
+
+    const reducedMid = computeIntroJourneyState(0.5, true);
     expect(reducedMid.earthZOffset).toBe(0);
     expect(reducedMid.saturnArrival).toBe(1);
     expect(reducedMid.fovRad).toBeCloseTo(0.768, 5);
-    expect(reducedMid.earthAlpha + reducedMid.saturnAlpha).toBeGreaterThan(0.9);
+    expect(reducedMid.earthAlpha).toBe(0);
+    expect(reducedMid.saturnAlpha).toBe(0);
+
+    const reducedSaturnFade = computeIntroJourneyState(0.76, true);
+    expect(reducedSaturnFade.earthAlpha).toBe(0);
+    expect(reducedSaturnFade.saturnAlpha).toBeGreaterThan(0);
+    expect(reducedSaturnFade.saturnAlpha).toBeLessThan(1);
   });
 
   it("settles the solar glare and dims the disc continuously before reaching Saturn", () => {
@@ -196,6 +211,14 @@ describe("WebGL 3D procedural scenes", () => {
     expect(recovered).toBeLessThan(1);
     budget.reset();
     expect(budget.sample(1580)).toBe(1);
+  });
+
+  it("ignores long hidden-tab pauses so returning to the tab keeps full resolution", () => {
+    const budget = createSceneFrameBudget();
+    expect(budget.sample(0)).toBe(1);
+    expect(budget.sample(34)).toBe(1);
+    expect(budget.sample(15_000)).toBe(1);
+    expect(budget.sample(15_034)).toBe(1);
   });
 
   it("frames Gargantua to the left of the copy at the approved desktop and portrait sizes", () => {

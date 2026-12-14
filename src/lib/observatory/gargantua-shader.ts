@@ -266,5 +266,7 @@ void main() {
   // bright filaments occlude the stars behind them.
   float coverage = 1. - transmission * (1. - smoothstep(0., .33, mapped.r));
   float grain = (hash(gl_FragCoord.xy) - .5)*.012*smoothstep(0., .03, mapped.r);
-  color = vec4(mapped + grain, coverage) * uOpacity;
+  vec3 rgb = max(mapped + grain, 0.);
+  float alpha = max(coverage, max(rgb.r, max(rgb.g, rgb.b)));
+  color = vec4(rgb, alpha) * uOpacity;
 }`;
