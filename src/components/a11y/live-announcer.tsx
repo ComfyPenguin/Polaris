@@ -14,17 +14,20 @@ const LiveAnnouncerContext = createContext<LiveAnnouncerContextValue>({
  * Provides an accessible polite live region to announce observatory state and category updates.
  */
 export function LiveAnnouncerProvider({ children }: { readonly children: ReactNode }) {
-  const [message, setMessage] = useState("");
+  const [announcement, setAnnouncement] = useState<{ text: string; seq: number }>({
+    text: "",
+    seq: 0,
+  });
 
   const announce = useCallback((nextMessage: string) => {
-    setMessage(nextMessage);
+    setAnnouncement((prev) => ({ text: nextMessage, seq: prev.seq + 1 }));
   }, []);
 
   return (
     <LiveAnnouncerContext.Provider value={{ announce }}>
       {children}
       <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
-        {message}
+        {announcement.text ? <span key={announcement.seq}>{announcement.text}</span> : null}
       </div>
     </LiveAnnouncerContext.Provider>
   );

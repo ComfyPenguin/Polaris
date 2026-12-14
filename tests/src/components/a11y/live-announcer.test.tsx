@@ -26,4 +26,25 @@ describe("LiveAnnouncerProvider", () => {
     fireEvent.click(screen.getByRole("button", { name: "Anunciar cambio" }));
     expect(status).toHaveTextContent("Categoría activa: Nebulosas");
   });
+
+  it("recreates the DOM node for repeated identical announcements", () => {
+    render(
+      <LiveAnnouncerProvider>
+        <TestTrigger />
+      </LiveAnnouncerProvider>,
+    );
+
+    const status = screen.getByRole("status");
+    const button = screen.getByRole("button", { name: "Anunciar cambio" });
+
+    fireEvent.click(button);
+    const firstNode = status.firstElementChild;
+    expect(firstNode).not.toBeNull();
+    expect(status).toHaveTextContent("Categoría activa: Nebulosas");
+
+    fireEvent.click(button);
+    expect(status.firstElementChild).not.toBeNull();
+    expect(status.firstElementChild).not.toBe(firstNode);
+    expect(status).toHaveTextContent("Categoría activa: Nebulosas");
+  });
 });

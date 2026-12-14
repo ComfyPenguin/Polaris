@@ -121,6 +121,14 @@ export interface ScenePreloadContext {
   readonly blackHoleRequested: boolean;
 }
 
+export interface AmbientMotionDelta {
+  readonly earthSpin: number;
+  readonly saturnSpin: number;
+  readonly blackHoleSpin: number;
+  readonly cloudSeconds: number;
+  readonly diskSeconds: number;
+}
+
 export function createMulberry32(seed: number): () => number {
   let state = seed >>> 0;
   return () => {
@@ -435,4 +443,25 @@ export function shouldStartLoadingScene(scene: WebglSceneKind, ctx: ScenePreload
     default:
       return false;
   }
+}
+
+/**
+ * Computes per-frame angular and shader deltas for ambient motion; respects `paused`
+ * regardless of initial `prefers-reduced-motion` so explicit user resume animates all bodies.
+ */
+export function computeAmbientMotionDelta(
+  paused: boolean,
+  dtSeconds: number,
+  options: { readonly isIntroActive: boolean; readonly blackHoleVisible: boolean },
+): AmbientMotionDelta {
+  if (paused || !Number.isFinite(dtSeconds) || dtSeconds <= 0) {
+    return { earthSpin: 0, saturnSpin: 0, blackHoleSpin: 0, cloudSeconds: 0, diskSeconds: 0 };
+  }
+  return {
+    earthSpin: dtSeconds * 0.045,
+    saturnSpin: dtSeconds * 0.07,
+    blackHoleSpin: dtSeconds * 0.08,
+    cloudSeconds: options.isIntroActive ? dtSeconds : 0,
+    diskSeconds: options.blackHoleVisible ? dtSeconds : 0,
+  };
 }

@@ -29,6 +29,7 @@ import {
   type ResponsiveStageLayout,
   type SceneQuality,
   type WebglSceneKind,
+  computeAmbientMotionDelta,
   computeIntroJourneyState,
   computeResponsiveStageLayout,
   computeSaturnArrivalPosition,
@@ -461,14 +462,16 @@ export function StarfieldCanvas({
       const earthEntry = loadedModels.get("earth");
       const saturnEntry = loadedModels.get("planetaria");
       const bhEntry = loadedModels.get("black-hole");
-      // Reduced motion starts paused. An explicit resume can still play the disk.
-      if (!s.paused && bhEntry?.pivot.visible) bhShaderTime += dt;
-      if (!s.paused) spinAngles.planetaria += dt * 0.07;
-      if (!s.paused && !s.reducedMotion) {
-        if (s.isIntroActive) earthEntry?.advanceCloudRotation?.(dt);
-        spinAngles.earth += dt * 0.045;
-        spinAngles["black-hole"] += dt * 0.08;
-      }
+      // Reduced motion starts paused via `effectivePaused`; an explicit resume plays all active bodies.
+      const motion = computeAmbientMotionDelta(s.paused, dt, {
+        isIntroActive: s.isIntroActive,
+        blackHoleVisible: Boolean(bhEntry?.pivot.visible),
+      });
+      if (motion.diskSeconds > 0) bhShaderTime += motion.diskSeconds;
+      if (motion.cloudSeconds > 0) earthEntry?.advanceCloudRotation?.(motion.cloudSeconds);
+      spinAngles.earth += motion.earthSpin;
+      spinAngles.planetaria += motion.saturnSpin;
+      spinAngles["black-hole"] += motion.blackHoleSpin;
 
       let sunAlpha = 1;
       let sunWorldPos: readonly [number, number, number] = layout.sunPos;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  computeAmbientMotionDelta,
   computeIntroJourneyState,
   computeSaturnArrivalPosition,
   computeSolarAppearance,
@@ -401,5 +402,47 @@ describe("WebGL 3D procedural scenes", () => {
     expect(getEffectiveAnisotropy(4.9)).toBe(4);
     expect(getEffectiveAnisotropy(16)).toBe(8);
     expect(getEffectiveAnisotropy(32)).toBe(8);
+  });
+
+  it("advances Earth, Saturn, and black-hole ambient spin whenever unpaused and stalls safely when paused", () => {
+    expect(
+      computeAmbientMotionDelta(true, 0.016, { isIntroActive: true, blackHoleVisible: true }),
+    ).toEqual({
+      earthSpin: 0,
+      saturnSpin: 0,
+      blackHoleSpin: 0,
+      cloudSeconds: 0,
+      diskSeconds: 0,
+    });
+
+    expect(
+      computeAmbientMotionDelta(false, Number.NaN, {
+        isIntroActive: true,
+        blackHoleVisible: true,
+      }),
+    ).toEqual({
+      earthSpin: 0,
+      saturnSpin: 0,
+      blackHoleSpin: 0,
+      cloudSeconds: 0,
+      diskSeconds: 0,
+    });
+
+    const active = computeAmbientMotionDelta(false, 0.5, {
+      isIntroActive: true,
+      blackHoleVisible: false,
+    });
+    expect(active.earthSpin).toBeCloseTo(0.0225, 6);
+    expect(active.saturnSpin).toBeCloseTo(0.035, 6);
+    expect(active.blackHoleSpin).toBeCloseTo(0.04, 6);
+    expect(active.cloudSeconds).toBeCloseTo(0.5, 6);
+    expect(active.diskSeconds).toBe(0);
+
+    const deepSky = computeAmbientMotionDelta(false, 0.5, {
+      isIntroActive: false,
+      blackHoleVisible: true,
+    });
+    expect(deepSky.cloudSeconds).toBe(0);
+    expect(deepSky.diskSeconds).toBeCloseTo(0.5, 6);
   });
 });
