@@ -1,16 +1,26 @@
 import type { Metadata } from "next";
-import { JetBrains_Mono, Space_Grotesk } from "next/font/google";
+import { Cinzel, JetBrains_Mono, Manrope } from "next/font/google";
+import { normalizeCdnBaseUrl } from "@/lib/cdn";
 import "./globals.css";
 
-const spaceGrotesk = Space_Grotesk({
+const cinzel = Cinzel({
   subsets: ["latin"],
-  variable: "--font-space-grotesk",
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-display",
+  display: "swap",
+});
+
+const manrope = Manrope({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-sans",
   display: "swap",
 });
 
 const jetbrainsMono = JetBrains_Mono({
   subsets: ["latin"],
-  variable: "--font-jetbrains-mono",
+  weight: ["400", "500"],
+  variable: "--font-mono",
   display: "swap",
 });
 
@@ -23,6 +33,15 @@ function resolveMetadataBase(): URL {
   }
 }
 
+function resolveCdnOrigin(): string {
+  const raw = process.env.NEXT_PUBLIC_CDN_BASE_URL ?? "https://cdn.polaris.andypr.dev";
+  try {
+    return normalizeCdnBaseUrl(raw).origin;
+  } catch {
+    return "https://cdn.polaris.andypr.dev";
+  }
+}
+
 export const metadata: Metadata = {
   metadataBase: resolveMetadataBase(),
   title: {
@@ -30,7 +49,7 @@ export const metadata: Metadata = {
     template: "%s · Polaris",
   },
   description:
-    "Observatorio digital de astrofotografía de cielo profundo con telemetría HUD y resolución astrométrica automática.",
+    "Observatorio digital de astrofotografía de cielo profundo con exploración orbital en 3D WebGL, telemetría HUD y resolución astrométrica.",
 };
 
 export default function RootLayout({
@@ -38,8 +57,16 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const cdnOrigin = resolveCdnOrigin();
+
   return (
-    <html lang="es" className={`dark ${spaceGrotesk.variable} ${jetbrainsMono.variable}`}>
+    <html
+      lang="es"
+      className={`dark ${cinzel.variable} ${manrope.variable} ${jetbrainsMono.variable}`}
+    >
+      <head>
+        <link rel="preconnect" href={cdnOrigin} crossOrigin="" />
+      </head>
       <body className="bg-background text-foreground min-h-screen antialiased">{children}</body>
     </html>
   );

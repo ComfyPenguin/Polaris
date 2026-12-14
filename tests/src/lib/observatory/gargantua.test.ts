@@ -1,0 +1,61 @@
+import * as THREE from "three";
+import { describe, expect, it, vi } from "vitest";
+import { createGargantuaBlackHoleEntry } from "@/lib/observatory/gargantua";
+import { disposeObjectTree, setGroupOpacity } from "@/lib/observatory/three-stage";
+import { computeResponsiveStageLayout } from "@/lib/observatory/webgl-scenes";
+
+describe("Gargantua in the observatory", () => {
+  it("follows the moving camera and keeps the apparent roll fixed during axial drag", () => {
+    const { pivot, spinTarget, updateShaderUniforms } = createGargantuaBlackHoleEntry();
+    const mesh = spinTarget.children[0] as THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
+    const { params, center } = mesh.material.uniforms;
+    const layout = computeResponsiveStageLayout(16 / 9);
+    const camera = new THREE.PerspectiveCamera(THREE.MathUtils.radToDeg(0.768), 16 / 9, 0.1, 240);
+    camera.position.z = layout.blackHoleDist;
+    camera.updateMatrixWorld();
+    pivot.position.set(...layout.blackHolePos);
+    pivot.scale.setScalar(layout.blackHoleScale);
+    updateShaderUniforms(camera, 0, 1440, 810);
+    expect(center!.value.x).toBeCloseTo(1440 * 0.29);
+    expect(center!.value.y).toBeCloseTo(810 * 0.535);
+    expect(params!.value.z).toBeCloseTo(810 * 0.171);
+    const roll = -THREE.MathUtils.degToRad(13);
+    expect(params!.value.y).toBeCloseTo(roll);
+    pivot.position.x -= 1;
+    spinTarget.rotateY(0.6);
+    updateShaderUniforms(camera, 2.5, 1440, 810);
+    expect(center!.value.x).toBeLessThan(0);
+    expect(params!.value.x).toBeCloseTo(2.5);
+    expect(params!.value.y).toBeCloseTo(roll);
+    camera.position.z *= 2;
+    camera.updateMatrixWorld();
+    updateShaderUniforms(camera, 2.5, 1440, 810);
+    expect(params!.value.z).toBeCloseTo(810 * 0.171 * 0.5);
+    disposeObjectTree(pivot);
+  });
+
+  it("fades over Galaxy without a second tone map and releases the generated flow field", () => {
+    const { pivot, spinTarget } = createGargantuaBlackHoleEntry();
+    const quad = spinTarget.children[0] as THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
+    const { material } = quad;
+    expect(quad.frustumCulled).toBe(false);
+    expect(material.transparent).toBe(true);
+    expect(material.premultipliedAlpha).toBe(true);
+    expect(material.toneMapped).toBe(false);
+    expect(material.depthWrite).toBe(false);
+    expect(pivot.visible).toBe(false);
+    setGroupOpacity(pivot, 0.5);
+    expect(pivot.visible).toBe(true);
+    expect(material.uniforms.uOpacity!.value).toBeCloseTo(0.5);
+    setGroupOpacity(pivot, 0);
+    expect(pivot.visible).toBe(false);
+    const field = material.uniforms.field!.value as THREE.DataTexture;
+    expect(field.image.data?.byteLength).toBe(256 * 256 * 2);
+    expect(field.wrapS).toBe(THREE.RepeatWrapping);
+    expect(field.wrapT).toBe(THREE.RepeatWrapping);
+    const released = vi.fn();
+    field.addEventListener("dispose", released);
+    disposeObjectTree(pivot);
+    expect(released).toHaveBeenCalledTimes(1);
+  });
+});
