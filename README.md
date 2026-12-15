@@ -5,7 +5,7 @@
 
 **Polaris** (`https://polaris.andypr.dev`) es una aplicación web inmersiva de astrofotografía con estética de observatorio cinematográfico, estudio privado de subida (`/admin`), almacenamiento y CDN en Cloudflare R2 (`cdn.polaris.andypr.dev`) y un pipeline automático de **Plate Solving** para identificar objetos celestes, coordenadas y metadatos de captura.
 
-> **Estado actual:** `M1: Portfolio + R2` — `COM-5`, `COM-6` y `COM-11` completados (arquitectura, scaffolding Next.js/OpenNext y esquema D1 con OpenNGC); siguiente hito: `COM-8` (integración de Cloudflare R2 y Presigned URLs).
+> **Estado actual:** `M1: Portfolio + R2` — `COM-5`, `COM-6`, `COM-11`, `COM-8` y `COM-9` completados (arquitectura, scaffolding Next.js/OpenNext, esquema D1 con OpenNGC, Cloudflare R2 con Presigned URLs y portada inmersiva en español); siguiente hito: `COM-10` (galería animada de capturas y visor de detalle con zoom y ficha técnica HUD).
 
 ---
 
