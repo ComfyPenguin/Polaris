@@ -1,16 +1,16 @@
 "use client";
 
+import type { Route } from "next";
 import dynamic from "next/dynamic";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
 import { ArrowLeft, ArrowRight, Pause, Play } from "lucide-react";
 import { useLiveAnnouncer } from "@/components/a11y/live-announcer";
 import { Button } from "@/components/ui/button";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
-import {
-  type CelestialCategoryId,
-  OBSERVATORY_CATEGORIES,
-} from "@/lib/observatory/catalog-preview";
+import { OBSERVATORY_CATEGORIES } from "@/lib/observatory/catalog-preview";
 import { STARFIELD_PAN_SPAN, computePanEnvelope } from "@/lib/observatory/pan-curve";
 
 const INTRO_DURATION_SECONDS = 5.4;
@@ -38,6 +38,7 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
  * Earth orbit -> Saturn (Planetario) -> Black Hole (Cielo profundo).
  */
 export function ObservatoryHero() {
+  const router = useRouter();
   const reducedMotion = useReducedMotion();
   const { announce } = useLiveAnnouncer();
 
@@ -50,8 +51,6 @@ export function ObservatoryHero() {
   const [earthReady, setEarthReady] = useState(false);
   const [saturnReady, setSaturnReady] = useState(false);
   const [pauseOverride, setPauseOverride] = useState<boolean | null>(null);
-  const [exploreNoticeCategoryId, setExploreNoticeCategoryId] =
-    useState<CelestialCategoryId | null>(null);
   const [showCredits, setShowCredits] = useState(false);
   const isTraveling = progress !== destination;
   const introProgress = Math.min(progress, 1);
@@ -95,16 +94,13 @@ export function ObservatoryHero() {
   function travelTo(next: Stop) {
     if (isTraveling) return;
     focusOnArrival.current = true;
-    setExploreNoticeCategoryId(null);
     if (next === 2) setBlackHoleRequested(true);
     setDestination(next);
   }
 
   const photoCategory = isDeepSky ? "cielo profundo" : "planetas";
-  const photoNotice = `La galería de ${photoCategory} estará disponible próximamente.`;
-  function handleExploreCategory() {
-    setExploreNoticeCategoryId(current.id);
-    announce(photoNotice);
+  function handleOpenGallery() {
+    router.push(`/capturas?tipo=${current.id}` as Route);
   }
 
   const togglePause = () => {
@@ -185,7 +181,7 @@ export function ObservatoryHero() {
             reducedMotion={reducedMotion}
             onEarthReadyChange={setEarthReady}
             onSaturnReadyChange={setSaturnReady}
-            onSceneClick={isIntroActive || isTraveling ? undefined : handleExploreCategory}
+            onSceneClick={isIntroActive || isTraveling ? undefined : handleOpenGallery}
           />
           {showEarthPoster && (
             <picture className="pointer-events-none absolute inset-0 bg-black">
@@ -305,22 +301,21 @@ export function ObservatoryHero() {
                   isDeepSky ? "md:justify-end" : ""
                 }`}
               >
-                <button
-                  type="button"
-                  disabled={isTraveling}
-                  onClick={handleExploreCategory}
-                  className="bg-primary text-primary-foreground hover:bg-primary/90 inline-flex min-h-11 items-center gap-2 rounded-full px-6 py-2.5 text-sm font-semibold shadow-sm transition-colors duration-150"
+                <Link
+                  href={{ pathname: "/capturas", query: { tipo: current.id } }}
+                  aria-disabled={isTraveling || undefined}
+                  tabIndex={isTraveling ? -1 : undefined}
+                  onClick={(event) => {
+                    if (isTraveling) event.preventDefault();
+                  }}
+                  className={`bg-primary text-primary-foreground hover:bg-primary/90 inline-flex min-h-11 items-center gap-2 rounded-full px-6 py-2.5 text-sm font-semibold shadow-sm transition-colors duration-150 ${
+                    isTraveling ? "pointer-events-none opacity-60" : ""
+                  }`}
                 >
                   <span>{`Ver fotos de ${photoCategory}`}</span>
                   <ArrowRight className="size-4" aria-hidden="true" />
-                </button>
+                </Link>
               </div>
-
-              {exploreNoticeCategoryId === current.id && (
-                <p className="border-border/70 bg-background/75 text-secondary-foreground/90 type-telemetry mt-3 rounded-full border px-4 py-1.5 text-xs backdrop-blur-md">
-                  {photoNotice}
-                </p>
-              )}
             </div>
           )}
 

@@ -5,11 +5,13 @@ import { LiveAnnouncerProvider } from "@/components/a11y/live-announcer";
 
 const mockUseReducedMotion = vi.fn(() => false);
 const mockSearchParams = vi.fn(() => new URLSearchParams());
+const mockPush = vi.fn();
 let reportEarthReady: (ready: boolean) => void;
 let reportSaturnReady: (ready: boolean) => void;
 
 vi.mock("next/navigation", () => ({
   useSearchParams: () => mockSearchParams(),
+  useRouter: () => ({ push: mockPush }),
 }));
 
 vi.mock("@/hooks/use-reduced-motion", () => ({
@@ -84,6 +86,7 @@ describe("ObservatoryHero", () => {
   beforeEach(() => {
     mockUseReducedMotion.mockReturnValue(false);
     mockSearchParams.mockReturnValue(new URLSearchParams());
+    mockPush.mockReset();
     delete process.env.NEXT_PUBLIC_OBSERVATORY_MODEL_SOURCE;
   });
 
@@ -212,9 +215,10 @@ describe("ObservatoryHero", () => {
     const first = renderHero();
     const canvas = await screen.findByTestId("mock-starfield-canvas");
     fireEvent.click(screen.getByRole("button", { name: "Entrar al observatorio" }));
-    const planets = await screen.findByRole("button", { name: "Ver fotos de planetas" });
-    fireEvent.click(planets);
-    expect(screen.getByRole("status")).toHaveTextContent(/planet/i);
+    const planetsLink = await screen.findByRole("link", { name: "Ver fotos de planetas" });
+    expect(planetsLink).toHaveAttribute("href", "/capturas?tipo=planetaria");
+    fireEvent.click(canvas);
+    expect(mockPush).toHaveBeenCalledWith("/capturas?tipo=planetaria");
     Object.defineProperty(window, "scrollY", { configurable: true, value: 1200 });
     fireEvent.scroll(window);
     expect(canvas).toHaveAttribute("data-scroll-progress", "0");
@@ -222,12 +226,17 @@ describe("ObservatoryHero", () => {
     fireEvent.click(screen.getByRole("button", { name: "Ir a cielo profundo" }));
     expect(canvas).toHaveAttribute("data-black-hole-requested", "true");
     await waitFor(() => expect(canvas).toHaveAttribute("data-scroll-progress", "1"));
-    fireEvent.click(await screen.findByRole("button", { name: "Ver fotos de cielo profundo" }));
+    const deepSkyLink = await screen.findByRole("link", { name: "Ver fotos de cielo profundo" });
+    expect(deepSkyLink).toHaveAttribute("href", "/capturas?tipo=cielo-profundo");
+    fireEvent.click(canvas);
+    expect(mockPush).toHaveBeenCalledWith("/capturas?tipo=cielo-profundo");
     expect(canvas).toHaveAttribute("data-scroll-progress", "1");
-    expect(screen.getByRole("status")).toHaveTextContent(/cielo profundo/i);
     fireEvent.click(screen.getByRole("button", { name: "Volver a Saturno" }));
     await waitFor(() => expect(canvas).toHaveAttribute("data-scroll-progress", "0"));
-    expect(screen.getByRole("button", { name: "Ver fotos de planetas" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Ver fotos de planetas" })).toHaveAttribute(
+      "href",
+      "/capturas?tipo=planetaria",
+    );
     expect(canvas).toHaveAttribute("data-scroll-progress", "0");
     expect(
       screen.queryByRole("button", {

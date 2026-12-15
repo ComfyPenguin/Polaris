@@ -13,7 +13,8 @@ describe("PublicHeader", () => {
     const homeLink = screen.getByRole("link", { name: /Polaris/i });
     expect(homeLink).toHaveAttribute("href", "/");
 
-    expect(screen.getByRole("link", { name: "Explorador" })).toHaveAttribute("href", "#explorador");
+    expect(screen.getByRole("link", { name: "Explorador" })).toHaveAttribute("href", "/");
+    expect(screen.getByRole("link", { name: "Galería" })).toHaveAttribute("href", "/capturas");
     expect(screen.queryByRole("link", { name: /Telemetría|Equipo/i })).toBeNull();
   });
 });

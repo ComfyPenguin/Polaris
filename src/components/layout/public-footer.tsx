@@ -1,5 +1,7 @@
+import Link from "next/link";
+
 /**
- * Public Spanish observatory footer returning cleanly to the interactive orbital sky.
+ * Public Spanish observatory footer returning cleanly to the interactive orbital sky and capture archive.
  */
 export function PublicFooter() {
   return (
@@ -13,12 +15,18 @@ export function PublicFooter() {
         </div>
 
         <div className="flex flex-wrap items-center gap-6 text-xs">
-          <a
-            href="#explorador"
+          <Link
+            href="/"
             className="text-muted-foreground hover:text-primary underline-offset-4 transition-colors duration-150 hover:underline"
           >
             Volver al cielo orbital
-          </a>
+          </Link>
+          <Link
+            href="/capturas"
+            className="text-muted-foreground hover:text-primary underline-offset-4 transition-colors duration-150 hover:underline"
+          >
+            Galería de capturas
+          </Link>
           <span className="text-muted-foreground/80 type-telemetry">© 2026 Polaris</span>
         </div>
       </div>
