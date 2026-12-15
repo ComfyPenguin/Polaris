@@ -2,7 +2,9 @@ import "server-only";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { z } from "zod";
 import { normalizeCdnBaseUrl } from "@/lib/cdn";
-import { configurationError } from "./errors";
+import { AppError, configurationError } from "./errors";
+
+const DEFAULT_PUBLIC_CDN_BASE_URL = "https://cdn.polaris.andypr.dev";
 
 export const R2_BUCKET_NAMES = ["polaris-dev", "polaris-prod"] as const;
 export type PolarisBucketName = (typeof R2_BUCKET_NAMES)[number];
@@ -173,6 +175,44 @@ export async function getR2Bucket(): Promise<R2Bucket> {
 export async function getR2S3Config(): Promise<R2S3Config> {
   const env = await getRuntimeEnv();
   return resolveR2S3Config(env);
+}
+
+/**
+ * Resolves and validates the public R2 CDN base URL without exposing `*.r2.dev` origins.
+ */
+export function resolvePublicCdnBaseUrl(env?: PolarisEnvInput): string {
+  const raw =
+    env !== undefined
+      ? env.R2_PUBLIC_BASE_URL
+      : (process.env.R2_PUBLIC_BASE_URL ?? process.env.NEXT_PUBLIC_CDN_BASE_URL);
+
+  if (raw === undefined || raw.trim() === "") {
+    return DEFAULT_PUBLIC_CDN_BASE_URL;
+  }
+
+  try {
+    return normalizeCdnBaseUrl(raw).origin;
+  } catch (error) {
+    throw configurationError(
+      error instanceof Error ? error.message : "Invalid R2_PUBLIC_BASE_URL configuration",
+      { variable: "R2_PUBLIC_BASE_URL" },
+    );
+  }
+}
+
+/**
+ * Resolves the active public R2 CDN base URL from the OpenNext runtime context or process fallback.
+ */
+export async function getPublicCdnBaseUrl(): Promise<string> {
+  try {
+    const env = await getRuntimeEnv();
+    return resolvePublicCdnBaseUrl(env);
+  } catch (error) {
+    if (error instanceof AppError) {
+      throw error;
+    }
+    return resolvePublicCdnBaseUrl();
+  }
 }
 
 /**

@@ -10,7 +10,11 @@ describe("PublicFooter", () => {
     expect(screen.getByText(/polaris\.andypr\.dev/i)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Volver al cielo orbital" })).toHaveAttribute(
       "href",
-      "#explorador",
+      "/",
+    );
+    expect(screen.getByRole("link", { name: "Galería de capturas" })).toHaveAttribute(
+      "href",
+      "/capturas",
     );
   });
 });

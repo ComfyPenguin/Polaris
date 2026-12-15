@@ -1,15 +1,22 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import type { Route } from "next";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { formatSiderealAngle, formatUtcObservatoryClock } from "@/lib/observatory/catalog-preview";
+import { cn } from "@/lib/utils";
 
-const NAV_ITEMS = [{ href: "#explorador", label: "Explorador" }] as const;
+const NAV_ITEMS: ReadonlyArray<{ href: Route; label: string }> = [
+  { href: "/", label: "Explorador" },
+  { href: "/capturas", label: "Galería" },
+];
 
 /**
  * Sticky Spanish observatory navigation header with live client UTC and sidereal clock readout.
  */
 export function PublicHeader() {
+  const pathname = usePathname() ?? "";
   const [clockText, setClockText] = useState<string | null>(null);
 
   useEffect(() => {
@@ -48,15 +55,24 @@ export function PublicHeader() {
         </Link>
 
         <nav aria-label="Navegación principal" className="flex items-center gap-1 sm:gap-2">
-          {NAV_ITEMS.map((item) => (
-            <a
-              key={item.href}
-              href={item.href}
-              className="text-muted-foreground hover:text-foreground hover:bg-accent/60 rounded-md px-3 py-2 text-sm font-medium transition-colors duration-150"
-            >
-              {item.label}
-            </a>
-          ))}
+          {NAV_ITEMS.map((item) => {
+            const isActive = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                aria-current={isActive ? "page" : undefined}
+                className={cn(
+                  "rounded-md px-3 py-2 text-sm font-medium transition-colors duration-150",
+                  isActive
+                    ? "bg-accent/70 text-foreground"
+                    : "text-muted-foreground hover:text-foreground hover:bg-accent/60",
+                )}
+              >
+                {item.label}
+              </Link>
+            );
+          })}
         </nav>
 
         <div
