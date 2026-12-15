@@ -9,7 +9,9 @@ import { buildOpenNgcSeedSql, parseOpenNgcCsv } from "@/db/openngc";
 import {
   findCatalogObjectByDesignation,
   getPublishedPhotoBySlug,
+  getPublishedPhotoFacets,
   listPublishedPhotos,
+  queryPublishedPhotos,
   searchCatalogObjects,
 } from "@/db/queries";
 import {
@@ -204,5 +206,123 @@ describe("D1 Drizzle schema, OpenNGC seeding, and queries", () => {
     expect(await db.select().from(photoVariants)).toHaveLength(0);
     expect(await db.select().from(detectedObjects)).toHaveLength(0);
     expect(await db.select().from(catalogObjects)).toHaveLength(10);
+  });
+
+  it("filters published photos by category, constellation, and catalog search with deterministic cursor pagination", async () => {
+    const { db } = setupSeededTestDb();
+
+    await db.insert(photos).values([
+      {
+        id: "p-m31",
+        slug: "andromeda-m31",
+        title: "Gran Galaxia de Andrómeda",
+        description: "Núcleo y brazos espirales en banda ancha",
+        status: "published",
+        publishedAt: "2026-12-03T20:00:00Z",
+        exifJson: '{"Camera":"ASI2600MC"}',
+        fitsHeadersJson: '{"TELESCOP":"FRA400"}',
+      },
+      {
+        id: "p-ngc7000",
+        slug: "nebulosa-norteamerica",
+        title: "Nebulosa Norteamérica",
+        status: "published",
+        publishedAt: "2026-12-02T20:00:00Z",
+      },
+      {
+        id: "p-m45",
+        slug: "pleyades-m45",
+        title: "Las Pléyades",
+        status: "published",
+        publishedAt: "2026-12-01T20:00:00Z",
+      },
+      {
+        id: "p-draft-orion",
+        slug: "orion-borrador",
+        title: "Gran Nebulosa de Orión (Borrador)",
+        status: "draft",
+        publishedAt: "2026-12-04T20:00:00Z",
+      },
+    ]);
+
+    await db.insert(photoVariants).values([
+      {
+        id: "v-m31-thumb",
+        photoId: "p-m31",
+        kind: "thumb",
+        r2Key: "public/photos/p-m31/thumb.webp",
+        mimeType: "image/webp",
+        sizeBytes: 50000,
+      },
+      {
+        id: "v-m31-solve",
+        photoId: "p-m31",
+        kind: "solve",
+        r2Key: "private/staging/p-m31/solve.jpg",
+        mimeType: "image/jpeg",
+        sizeBytes: 90000,
+      },
+    ]);
+
+    await db.insert(detectedObjects).values([
+      {
+        id: "d-m31",
+        photoId: "p-m31",
+        catalogObjectId: "NGC0224",
+        rawLabel: "M31",
+        source: "astrometry",
+      },
+      {
+        id: "d-ngc7000",
+        photoId: "p-ngc7000",
+        catalogObjectId: "NGC7000",
+        rawLabel: "NGC 7000",
+        source: "astrometry",
+      },
+      {
+        id: "d-m45",
+        photoId: "p-m45",
+        catalogObjectId: "Mel022",
+        rawLabel: "M45",
+        source: "astrometry",
+      },
+      {
+        id: "d-draft-m42",
+        photoId: "p-draft-orion",
+        catalogObjectId: "NGC1976",
+        rawLabel: "M42",
+        source: "astrometry",
+      },
+    ]);
+
+    const galaxies = await queryPublishedPhotos(db, { category: "galaxias" });
+    expect(galaxies.items.map((item) => item.slug)).toEqual(["andromeda-m31"]);
+    expect(galaxies.items[0]?.variants.map((v) => v.kind)).toEqual(["thumb"]);
+    expect("exifJson" in (galaxies.items[0] as Record<string, unknown>)).toBe(false);
+
+    const byConstellation = await queryPublishedPhotos(db, { constellation: "Cyg" });
+    expect(byConstellation.items.map((item) => item.slug)).toEqual(["nebulosa-norteamerica"]);
+
+    const byCatalogQuery = await queryPublishedPhotos(db, { query: "M 31" });
+    expect(byCatalogQuery.items.map((item) => item.slug)).toEqual(["andromeda-m31"]);
+
+    // Draft Orion must not appear in query or facets
+    const draftSearch = await queryPublishedPhotos(db, { query: "M42" });
+    expect(draftSearch.items).toEqual([]);
+
+    const page1 = await queryPublishedPhotos(db, { limit: 2 });
+    expect(page1.items.map((item) => item.slug)).toEqual([
+      "andromeda-m31",
+      "nebulosa-norteamerica",
+    ]);
+    expect(page1.nextCursor).not.toBeNull();
+
+    const page2 = await queryPublishedPhotos(db, { limit: 2, cursor: page1.nextCursor! });
+    expect(page2.items.map((item) => item.slug)).toEqual(["pleyades-m45"]);
+    expect(page2.nextCursor).toBeNull();
+
+    const facets = await getPublishedPhotoFacets(db);
+    expect(facets.constellations.map((c) => c.code)).toEqual(["And", "Cyg", "Tau"]);
+    expect(facets.categories).toEqual(["cielo-profundo", "galaxias", "nebulosas", "cumulos"]);
   });
 });

@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { InMemoryR2Bucket } from "@tests/mocks/r2-bucket";
 import { AppError } from "@/server/errors";
-import { resolveCdnPurgeConfig, resolveR2BucketBinding, resolveR2S3Config } from "@/server/env";
+import {
+  resolveCdnPurgeConfig,
+  resolvePublicCdnBaseUrl,
+  resolveR2BucketBinding,
+  resolveR2S3Config,
+} from "@/server/env";
 
 describe("server environment resolution", () => {
   describe("resolveR2BucketBinding", () => {
@@ -210,6 +215,32 @@ describe("server environment resolution", () => {
         apiToken: "test-purge-token",
         publicBaseUrl: "https://cdn-dev.polaris.andypr.dev",
       });
+    });
+  });
+
+  describe("resolvePublicCdnBaseUrl", () => {
+    it("normalizes explicit R2_PUBLIC_BASE_URL and falls back to default CDN origin", () => {
+      expect(
+        resolvePublicCdnBaseUrl({
+          R2_PUBLIC_BASE_URL: "https://cdn-dev.polaris.andypr.dev/",
+        }),
+      ).toBe("https://cdn-dev.polaris.andypr.dev");
+
+      expect(resolvePublicCdnBaseUrl({})).toBe("https://cdn.polaris.andypr.dev");
+    });
+
+    it("throws CONFIGURATION_ERROR on *.r2.dev or non-https URLs", () => {
+      expect(() =>
+        resolvePublicCdnBaseUrl({
+          R2_PUBLIC_BASE_URL: "https://pub-123.r2.dev",
+        }),
+      ).toThrowError(AppError);
+
+      expect(() =>
+        resolvePublicCdnBaseUrl({
+          R2_PUBLIC_BASE_URL: "http://cdn.polaris.andypr.dev",
+        }),
+      ).toThrowError(AppError);
     });
   });
 });

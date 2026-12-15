@@ -1,15 +1,8 @@
 import { z } from "zod";
 import { DETECTED_OBJECT_SOURCES, PHOTO_STATUSES, PHOTO_VARIANT_KINDS } from "./schema";
+import { slugSchema } from "@/lib/schemas/photos";
 
-export const slugSchema = z
-  .string()
-  .trim()
-  .min(1, "Slug is required")
-  .max(120, "Slug must be at most 120 characters")
-  .regex(
-    /^[a-z0-9]+(?:-[a-z0-9]+)*$/,
-    "Slug must contain lowercase alphanumeric words and hyphens",
-  );
+export { slugSchema };
 
 export const r2KeySchema = z
   .string()
